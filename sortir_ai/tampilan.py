@@ -1,8 +1,9 @@
-"""Sortir AI — antarmuka PySide6 bergaya organik: latar krem dengan gumpalan warna lembut,
-kartu susu, aksen matcha + koral. Logika sortir ada di inti.py."""
+"""Singularity (dulu Sortir AI) — antarmuka PySide6 bergaya meja sortir: latar abu-abu netral,
+kartu lembar kontak, logo dan aksen oker Lintas Waktu. Logika sortir ada di inti.py."""
 
 import ctypes
 import math
+import random
 import os
 import re
 import sys
@@ -28,6 +29,8 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtGui import (
+    QGuiApplication,
+    QImage,
     QColor,
     QFont,
     QIcon,
@@ -36,7 +39,6 @@ from PySide6.QtGui import (
     QPen,
     QPixmap,
     QPolygonF,
-    QRadialGradient,
 )
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -66,6 +68,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import __version__
 from . import inti as core
 from .konfigurasi import ASPEK_INTI, MAKS_ASPEK_TAMBAHAN, MAKS_JENIS_KUSTOM, MAKS_NAMA_JENIS, STATUS, Konfigurasi
 
@@ -78,122 +81,132 @@ WARNA_HEX = {"": "#D9D2C5", "Red": "#E0524A", "Yellow": "#E8C33A", "Green": "#4E
 NAMA_ASPEK = {"momen": "Momen", "ekspresi": "Ekspresi", "gestur": "Gestur & pose", "teknis": "Teknis"}
 
 # ---------------------------------------------------------------------------
-# Palet organik (mode terang)
+# Palet "meja sortir": abu-abu netral seperti ruang editing (warna antarmuka tidak boleh
+# memengaruhi penilaian warna foto), kertas lembar kontak, dan merah pensil grease untuk
+# frame pilihan. Oker dari matahari logo Lintas Waktu untuk aksen dan progres.
 # ---------------------------------------------------------------------------
-KREM = "#FBF7F0"
-PASIR = "#F3EEE5"
-INK = "#23201B"
-MUTED = "#6F695F"
-FAINT = "#9C958A"
-MATCHA = "#3D7A5A"
-MATCHA_MUDA = "#E3EFE6"
-KORAL = "#EE6C4D"
-KORAL_MUDA = "#FDE7DF"
-AMBER = "#E3A33B"
+KREM = "#EEEDEA"      # latar: abu-abu netral, hangat tipis
+PASIR = "#E6E4DF"     # kolom isian
+KERTAS = "#FFFFFE"    # kartu = lembar kontak
+GARIS = "#DAD7D0"     # garis tepi tipis kertas
+INK = "#1D1C1A"
+MUTED = "#5E5B55"
+FAINT = "#726E67"     # teks bantuan: kontras >= 4,5:1 di kertas dan latar (WCAG AA)
+OKER = "#8F5B1D"      # aksen teks/tautan: kontras 5,7:1 di kertas
+OKER_MUDA = "#F1E6D6"
+SENJA = "#C8832F"     # oker matahari logo: hanya untuk isian (progres, slider), bukan teks
+ARANG = "#1F1E1C"     # warna lengkung logo
+KORAL = "#B8392A"     # merah pensil grease
+KORAL_MUDA = "#F6E1DC"
+AMBER = "#C98A1E"
+SERIF = '"Sitka Heading", "Sitka Subheading", Georgia, serif'
 
 STYLESHEET = f"""
 * {{ font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif; color: {INK}; }}
 QLabel {{ background: transparent; }}
-QLabel#Title {{ font-family: "Segoe UI Variable Display", "Segoe UI"; font-size: 26px; font-weight: 700; }}
+QLabel#Title {{ font-family: {SERIF}; font-size: 28px; font-weight: 600; }}
 QLabel#Subtitle {{ color: {MUTED}; font-size: 13px; }}
-QLabel#Section {{ font-family: "Segoe UI Variable Display", "Segoe UI"; font-size: 15px; font-weight: 600; }}
+QLabel#Section {{ font-family: {SERIF}; font-size: 17px; font-weight: 600; }}
 QLabel#FieldLabel {{ font-size: 12px; font-weight: 600; color: {MUTED}; }}
 QLabel#Help {{ color: {FAINT}; font-size: 12px; }}
 QLabel#Info {{ color: {MUTED}; font-size: 12px; }}
 QLabel#Status {{ font-size: 14px; font-weight: 600; }}
-QLabel#Nilai {{ color: {MATCHA}; font-size: 12px; font-weight: 600; }}
-QLabel#Pct {{ font-family: "Segoe UI Variable Display", "Segoe UI"; font-size: 22px; font-weight: 700; color: {MATCHA}; }}
-QLabel#ZonaJudul {{ font-family: "Segoe UI Variable Display", "Segoe UI"; font-size: 17px; font-weight: 600; }}
+QLabel#Nilai {{ color: {OKER}; font-size: 12px; font-weight: 600; }}
+QLabel#Pct {{ font-family: {SERIF}; font-size: 22px; font-weight: 700; color: {OKER}; }}
+QLabel#ZonaJudul {{ font-family: {SERIF}; font-size: 19px; font-weight: 600; }}
 QLabel#ZonaSub {{ color: {FAINT}; font-size: 12px; }}
-QLabel#Badge {{ background: {MATCHA_MUDA}; color: {MATCHA}; border-radius: 11px; padding: 3px 10px;
+QLabel#Badge {{ background: {OKER_MUDA}; color: {OKER}; border-radius: 4px; padding: 3px 10px;
                font-size: 12px; font-weight: 600; }}
-QLabel#Hasil {{ border-radius: 13px; padding: 5px 12px; font-size: 13px; font-weight: 600; }}
+QLabel#Hasil {{ border-radius: 4px; padding: 5px 12px; font-size: 13px; font-weight: 600; }}
 
 QScrollArea, QWidget#Konten, QStackedWidget {{ background: transparent; border: 0; }}
 QScrollBar:vertical {{ background: transparent; width: 8px; margin: 4px 0; }}
 QScrollBar::handle:vertical {{ background: rgba(35,32,27,60); border-radius: 4px; min-height: 40px; }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
-QFrame#Kartu {{ background: rgba(255,255,255,205); border: 1px solid rgba(255,255,255,240); border-radius: 22px; }}
+QFrame#Kartu {{ background: {KERTAS}; border: 1px solid {GARIS}; border-radius: 6px; }}
 
 QLineEdit, QComboBox, QPlainTextEdit {{
-    background: {PASIR}; border: 1px solid {PASIR}; border-radius: 12px;
-    padding: 8px 12px; font-size: 13px; selection-background-color: {MATCHA};
+    background: {PASIR}; border: 1px solid {PASIR}; border-radius: 6px;
+    padding: 8px 12px; font-size: 13px; selection-background-color: {OKER};
 }}
-QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus {{ border: 1px solid {MATCHA}; background: white; }}
+QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus {{ border: 1px solid {OKER}; background: white; }}
 QLineEdit:disabled, QComboBox:disabled {{ color: {FAINT}; }}
 QLineEdit:read-only {{ color: {MUTED}; }}
 QLineEdit#Angka {{ font-size: 15px; font-weight: 600; padding: 6px 4px; qproperty-alignment: AlignCenter; }}
 QComboBox::drop-down {{ border: 0; width: 32px; }}
 QComboBox::down-arrow {{ image: url("{{CHEVRON}}"); width: 12px; height: 12px; margin-right: 12px; }}
 QComboBox QAbstractItemView {{
-    background: white; border: 1px solid #ECE6DB; border-radius: 12px; padding: 6px; outline: 0;
-    selection-background-color: {MATCHA_MUDA}; selection-color: {INK};
+    background: white; border: 1px solid {GARIS}; border-radius: 6px; padding: 6px; outline: 0;
+    selection-background-color: {OKER_MUDA}; selection-color: {INK};
 }}
 QComboBox QAbstractItemView::item {{ min-height: 28px; padding: 5px 10px; }}
 
 QSlider {{ min-height: 24px; background: transparent; }}
 QSlider::groove:horizontal {{ height: 6px; background: {PASIR}; border-radius: 3px; }}
-QSlider::sub-page:horizontal {{ background: #9CCBAB; border-radius: 3px; }}
-QSlider::handle:horizontal {{ width: 14px; height: 14px; margin: -6px 0; border-radius: 9px;
-                              background: white; border: 2px solid {MATCHA}; }}
-QSlider::handle:horizontal:hover {{ background: {MATCHA_MUDA}; }}
+QSlider::sub-page:horizontal {{ background: {SENJA}; border-radius: 3px; }}
+QSlider::handle:horizontal {{ width: 16px; height: 16px; margin: -7px 0; border-radius: 10px;
+                              background: white; border: 2px solid {OKER}; }}
+QSlider::handle:horizontal:hover {{ background: {OKER_MUDA}; }}
 
 QPushButton {{
     font-size: 13px; font-weight: 600; background: {PASIR}; border: 0;
-    border-radius: 14px; padding: 7px 16px;
+    border-radius: 6px; padding: 7px 16px;
 }}
-QPushButton:hover {{ background: #EAE3D6; }}
-QPushButton:pressed {{ background: #E2DACB; }}
+QPushButton:hover {{ background: #DCD9D2; }}
+QPushButton:pressed {{ background: #D2CFC7; }}
 QPushButton:disabled {{ color: {FAINT}; background: {PASIR}; }}
 
-QPushButton#Chip {{ border-radius: 17px; padding: 8px 18px; background: rgba(255,255,255,170);
-                    border: 1px solid #ECE6DB; font-size: 14px; }}
-QPushButton#Chip:hover {{ border: 1px solid {MATCHA}; }}
+QPushButton#Chip {{ border-radius: 6px; padding: 8px 18px; background: {KERTAS};
+                    border: 1px solid {GARIS}; font-size: 14px; }}
+QPushButton#Chip:hover {{ border: 1px solid {INK}; }}
 QPushButton#Chip:checked {{ background: {INK}; color: {KREM}; border: 1px solid {INK}; }}
 QPushButton#Chip:disabled {{ color: {FAINT}; }}
+QPushButton#Pemilih {{ border-radius: 6px; padding: 8px 16px; font-size: 14px;
+                       background: {OKER_MUDA}; color: {OKER}; border: 1px solid #E2CFB4; }}
+QPushButton#Pemilih:hover {{ border: 1px solid {OKER}; }}
+QPushButton#Pemilih:disabled {{ color: {FAINT}; background: {PASIR}; border: 1px solid {PASIR}; }}
 QPushButton#Bulat {{ min-width: 34px; max-width: 34px; min-height: 34px; max-height: 34px;
-                     padding: 0; border-radius: 17px; font-size: 16px; background: rgba(255,255,255,170); }}
+                     padding: 0; border-radius: 6px; font-size: 16px; background: {KERTAS}; border: 1px solid {GARIS}; }}
 QPushButton#Bulat:hover {{ background: white; }}
-QPushButton#Bulat:checked {{ background: {MATCHA}; }}
+QPushButton#Bulat:checked {{ background: {OKER}; }}
 QPushButton#Eye {{ border: 0; background: transparent; padding: 0 6px; }}
-QPushButton#Tautan {{ background: transparent; color: {MATCHA}; padding: 4px 2px; border-radius: 6px; }}
+QPushButton#Tautan {{ background: transparent; color: {OKER}; padding: 4px 2px; border-radius: 6px; }}
 QPushButton#Tautan:hover {{ color: {INK}; background: transparent; }}
 QPushButton#Tautan:disabled {{ color: {FAINT}; background: transparent; }}
-QPushButton#Hapus {{ background: transparent; color: {FAINT}; padding: 2px 8px; font-size: 15px; }}
-QPushButton#Hapus:hover {{ color: {KORAL}; background: transparent; }}
+QPushButton#Hapus {{ background: transparent; color: {FAINT}; padding: 0; font-size: 15px; border-radius: 16px; }}
+QPushButton#Hapus:hover {{ color: {KORAL}; background: {KORAL_MUDA}; }}
 
 QPushButton#Primary {{
     color: {KREM}; font-family: "Segoe UI Variable Display", "Segoe UI"; font-size: 15px;
-    padding: 0 30px; border-radius: 23px; background: {INK};
+    padding: 0 30px; border-radius: 8px; background: {INK};
 }}
-QPushButton#Primary:hover {{ background: #3A352D; }}
+QPushButton#Primary:hover {{ background: #34322E; }}
 QPushButton#Primary:pressed {{ background: #000000; }}
-QPushButton#Primary:disabled {{ color: rgba(251,247,240,150); background: #8F887C; }}
-QPushButton#Ghost {{ padding: 0 20px; border-radius: 23px; background: rgba(255,255,255,170);
-                     border: 1px solid #ECE6DB; }}
-QPushButton#Ghost:hover {{ background: white; }}
+QPushButton#Primary:disabled {{ color: rgba(255,255,255,150); background: #8C8983; }}
+QPushButton#Ghost {{ padding: 0 20px; border-radius: 8px; background: {KERTAS};
+                     border: 1px solid {GARIS}; }}
+QPushButton#Ghost:hover {{ border: 1px solid {INK}; }}
 QPushButton#Ghost:disabled {{ color: {FAINT}; background: rgba(255,255,255,90); }}
-QPushButton#Finalize {{ color: white; font-size: 15px; padding: 0 24px; border-radius: 23px;
+QPushButton#Finalize {{ color: white; font-size: 15px; padding: 0 24px; border-radius: 8px;
                         background: {KORAL}; }}
-QPushButton#Finalize:hover {{ background: #F07F63; }}
+QPushButton#Finalize:hover {{ background: #A03123; }}
 
-QProgressBar {{ background: {PASIR}; border: 0; border-radius: 5px; min-height: 10px; max-height: 10px;
+QProgressBar {{ background: {PASIR}; border: 0; border-radius: 2px; min-height: 10px; max-height: 10px;
                 color: transparent; }}
-QProgressBar::chunk {{ border-radius: 5px;
-    background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #8CC7A1, stop:1 {MATCHA}); }}
+QProgressBar::chunk {{ border-radius: 2px; background: {SENJA}; }}
 QProgressBar#Tipis {{ min-height: 6px; max-height: 6px; border-radius: 3px; }}
 QProgressBar#Tipis::chunk {{ border-radius: 3px; }}
 QToolTip {{ background: {INK}; color: {KREM}; border: 0; padding: 6px 8px; border-radius: 6px; }}
 
 QDialog, QMessageBox, QInputDialog {{ background: {KREM}; }}
 QMessageBox QLabel, QInputDialog QLabel {{ color: {INK}; }}
-QDialog QPushButton {{ min-width: 72px; padding: 8px 18px; border-radius: 15px; background: {PASIR}; }}
+QDialog QPushButton {{ min-width: 72px; padding: 8px 18px; border-radius: 6px; background: {PASIR}; }}
 QDialog QPushButton:default {{ background: {INK}; color: {KREM}; }}
-QDialog QPushButton:default:hover {{ background: #3A352D; }}
-QMenu {{ background: white; border: 1px solid #ECE6DB; border-radius: 10px; padding: 6px; }}
+QDialog QPushButton:default:hover {{ background: #34322E; }}
+QMenu {{ background: white; border: 1px solid {GARIS}; border-radius: 6px; padding: 6px; }}
 QMenu::item {{ color: {INK}; padding: 6px 18px; border-radius: 6px; }}
-QMenu::item:selected {{ background: {MATCHA_MUDA}; }}
+QMenu::item:selected {{ background: {PASIR}; }}
 """
 
 
@@ -212,6 +225,9 @@ class Sinyal(QObject):
     unduh_progres = Signal(int)
     unduh_selesai = Signal(str)  # "" = sukses, selain itu pesan galat
     selera_siap = Signal(object)  # (tanda_data, laporan, uji_visual, tawarkan)
+    pembaruan_ada = Signal(dict)
+    pembaruan_progres = Signal(int)
+    pembaruan_siap = Signal(str, str)  # (path .exe baru, pesan galat)
 
 
 class PekerjaDeteksiEditor(QThread):
@@ -235,7 +251,7 @@ def label(teks, nama=None, wrap=False):
     return lbl
 
 
-def bayangan(widget, blur=40, dy=12, alpha=22, warna="#5B4A2E"):
+def bayangan(widget, blur=10, dy=1, alpha=18, warna="#2A2824"):
     efek = QGraphicsDropShadowEffect(widget)
     efek.setBlurRadius(blur)
     efek.setOffset(0, dy)
@@ -419,53 +435,32 @@ class TombolGir(Tombol):
 class Latar(QWidget):
     """Latar krem dengan gumpalan warna lembut; bergerak pelan saat `hidup` (sortir berjalan)."""
 
-    GUMPALAN = (  # (x, y, jari-jari relatif, warna, fase)
-        (0.05, 0.02, 0.62, (255, 204, 178), 0.0),   # peach
-        (0.98, 0.30, 0.55, (196, 224, 202), 2.1),   # sage
-        (0.10, 0.95, 0.60, (222, 212, 245), 4.2),   # lilac
-        (0.90, 1.02, 0.45, (255, 236, 176), 1.3),   # mentega
-    )
-
     def __init__(self):
         super().__init__()
-        self._fase = 0.0
-        self._cache = None  # (kunci, QPixmap): menggambar 4 gradien penuh tiap frame itu mahal
-        self._timer = QTimer(self)
-        self._timer.setInterval(50)
-        self._timer.timeout.connect(self._langkah)
+        self._cache = None  # (ukuran, QPixmap)
 
     def hidup(self, nyala):
-        self._timer.start() if nyala else self._timer.stop()
-
-    def _langkah(self):
-        self._fase += 0.035
-        self.update()
+        """Dulu menggerakkan gumpalan warna; latar kertas sengaja diam agar tidak mengganggu menilai foto."""
 
     def _gambar_latar(self):
-        # Setengah resolusi lalu diperbesar halus: gradien lembut tidak kehilangan detail.
-        w, h = max(1, self.width() // 2), max(1, self.height() // 2)
-        pix = QPixmap(w, h)
+        # Abu-abu netral + butiran halus (seperti kertas lembar kontak), dibuat sekali per ukuran.
+        # Satu ubin 192 px diulang: murah, jadi animasi ukuran jendela tetap ringan.
+        pix = QPixmap(192, 192)
         pix.fill(QColor(KREM))
         p = QPainter(pix)
-        skala = max(w, h)
-        for x, y, r, (cr, cg, cb), fase in self.GUMPALAN:
-            cx = x * w + math.sin(self._fase + fase) * 0.04 * skala
-            cy = y * h + math.cos(self._fase * 0.8 + fase) * 0.04 * skala
-            g = QRadialGradient(QPointF(cx, cy), r * skala)
-            g.setColorAt(0.0, QColor(cr, cg, cb, 170))
-            g.setColorAt(0.55, QColor(cr, cg, cb, 60))
-            g.setColorAt(1.0, QColor(cr, cg, cb, 0))
-            p.fillRect(pix.rect(), g)
+        acak = random.Random(7)
+        for _ in range(192 * 192 // 18):
+            v = acak.choice((0, 255))
+            p.setPen(QColor(v, v, v, acak.randint(6, 14)))
+            p.drawPoint(acak.randrange(192), acak.randrange(192))
         p.end()
         return pix
 
     def paintEvent(self, event):
-        kunci = (self.width(), self.height(), round(self._fase, 4))
-        if self._cache is None or self._cache[0] != kunci:
-            self._cache = (kunci, self._gambar_latar())
+        if self._cache is None:
+            self._cache = self._gambar_latar()
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.drawPixmap(QRectF(self.rect()), self._cache[1], QRectF(self._cache[1].rect()))
+        p.drawTiledPixmap(self.rect(), self._cache)
         p.end()
 
 
@@ -484,8 +479,8 @@ class ZonaFolder(QFrame):
         self._sorot = False
         self._ayun = 0.0
         self._kosong = True
-        self._pix = {False: buat_ikon_folder(MATCHA).pixmap(68, 68),
-                     True: buat_ikon_folder(MATCHA, centang=True).pixmap(68, 68)}
+        self._pix = {False: buat_ikon_folder(ARANG).pixmap(68, 68),
+                     True: buat_ikon_folder(ARANG, centang=True).pixmap(68, 68)}
         self._anim = QVariantAnimation(self)
         self._anim.setStartValue(0.0)
         self._anim.setEndValue(2 * math.pi)
@@ -537,12 +532,12 @@ class ZonaFolder(QFrame):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         r = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
-        p.setBrush(QColor(MATCHA_MUDA) if self._sorot else QColor(255, 255, 255, 150))
-        pena = QPen(QColor(MATCHA) if self._sorot else QColor("#CFC6B6"), 1.6)
+        p.setBrush(QColor(OKER_MUDA) if self._sorot else QColor(255, 255, 255, 150))
+        pena = QPen(QColor(OKER) if self._sorot else QColor("#BDB8AE"), 1.6)
         pena.setStyle(Qt.PenStyle.DashLine)
         pena.setDashPattern([5, 4])
         p.setPen(pena)
-        p.drawRoundedRect(r, 20, 20)
+        p.drawRoundedRect(r, 6, 6)
         g = self.tempat_ikon.geometry()
         dy = math.sin(self._ayun) * 3.0
         pix = self._pix[not self._kosong]
@@ -655,7 +650,7 @@ class Riak(QWidget):
             p.setPen(pena)
             p.setBrush(Qt.BrushStyle.NoBrush)
             kotak = tombol.adjusted(-jarak, -jarak, jarak, jarak)
-            p.drawRoundedRect(kotak, kotak.height() / 2, kotak.height() / 2)
+            p.drawRoundedRect(kotak, 8 + jarak, 8 + jarak)  # ikut sudut tombol (8 px)
         p.end()
 
 
@@ -691,7 +686,7 @@ class Sakelar(QAbstractButton):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         if not self.isEnabled():
             p.setOpacity(0.45)
-        mati, nyala = QColor("#D9D2C5"), QColor(MATCHA)
+        mati, nyala = QColor("#D9D2C5"), QColor(OKER)
         t = max(0.0, min(1.0, self._posisi))
         warna = QColor(int(mati.red() + (nyala.red() - mati.red()) * t),
                        int(mati.green() + (nyala.green() - mati.green()) * t),
@@ -785,11 +780,15 @@ class BarisBobot(QWidget):
         tata.addWidget(self.nama)
         tata.addWidget(self.slider, 1)
         tata.addWidget(self.angka)
+        # Kolom hapus selalu ada (kosong untuk aspek inti) agar slider dan angka semua baris sejajar.
         if bisa_diedit:
             hapus = Tombol("✕", "Hapus")
             hapus.setToolTip("Hapus aspek ini")
             hapus.clicked.connect(lambda: self.dihapus.emit(self))
-            tata.addWidget(hapus)
+        else:
+            hapus = QWidget()
+        hapus.setFixedSize(32, 32)
+        tata.addWidget(hapus)
         self._ubah(self.slider.value(), diam=True)
 
     def _ubah(self, nilai, diam=False):
@@ -810,7 +809,7 @@ class BarisBobot(QWidget):
 class JendelaSortir(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Sortir AI")
+        self.setWindowTitle("Singularity")
         self.setMinimumWidth(600)
         self.resize(620, 720)
 
@@ -827,7 +826,10 @@ class JendelaSortir(QMainWindow):
         self.editor_terdeteksi = {}
         self.api_tersimpan = False
         # Pilihan terakhir (model, editor, folder, target, konfigurasi) disimpan di registry Windows (HKCU).
-        self.pengaturan = QSettings("SortirAI", "SortirAI")
+        # SORTIR_PENGATURAN_UJI=<file.ini>: uji/skrip memakai file sendiri, tidak menimpa pengaturanmu.
+        uji = os.environ.get("SORTIR_PENGATURAN_UJI")
+        self.pengaturan = (QSettings(uji, QSettings.Format.IniFormat) if uji
+                           else QSettings("SortirAI", "SortirAI"))
         self.model_tersimpan = self.pengaturan.value("model", "", str)
         self.konfig = Konfigurasi.dari_json(self.pengaturan.value("konfigurasi", "", str))
         self._simpan_tertunda = QTimer(self)
@@ -843,6 +845,7 @@ class JendelaSortir(QMainWindow):
 
         self.pekerja_editor = PekerjaDeteksiEditor(self.sinyal)
         self.pekerja_editor.start()
+        self._cek_pembaruan()
 
     # ---- pembangunan UI -------------------------------------------------
     def _bangun_ui(self):
@@ -859,12 +862,12 @@ class JendelaSortir(QMainWindow):
         header.setSpacing(14)
         logo = QLabel()
         logo.setFixedSize(46, 46)
-        logo.setPixmap(QIcon(PATH_IKON).pixmap(46, 46))
+        logo.setPixmap(buat_pixmap_logo(46))
         header.addWidget(logo)
         judul = QVBoxLayout()
         judul.setSpacing(0)
-        self.label_judul = label("Sortir AI", "Title")
-        self.label_sub = label("Pilih foto terbaik dari satu sesi.", "Subtitle")
+        self.label_judul = label("Singularity", "Title")
+        self.label_sub = label("Pilih momen yang layak dikenang dari satu sesi.", "Subtitle")
         judul.addWidget(self.label_judul)
         judul.addWidget(self.label_sub)
         header.addLayout(judul, 1)
@@ -886,6 +889,22 @@ class JendelaSortir(QMainWindow):
         tata.setContentsMargins(8, 0, 8, 12)  # ruang untuk bayangan kartu
         tata.setSpacing(16)
 
+        # Pita pembaruan: tersembunyi sampai ada versi baru di GitHub Releases.
+        self.pita_pembaruan, isi_pita = kartu(jarak=8, tepi=(18, 12, 12, 12))
+        baris_pita = QHBoxLayout()
+        baris_pita.setSpacing(10)
+        self.label_pembaruan = label("", "Status", wrap=True)
+        self.tombol_pembaruan = Tombol("Perbarui", "Pemilih")
+        self.tombol_pembaruan.clicked.connect(self._mulai_pembaruan)
+        nanti = Tombol("Nanti", "Tautan")
+        nanti.clicked.connect(self.pita_pembaruan.hide)
+        baris_pita.addWidget(self.label_pembaruan, 1)
+        baris_pita.addWidget(nanti)
+        baris_pita.addWidget(self.tombol_pembaruan)
+        isi_pita.addLayout(baris_pita)
+        self.pita_pembaruan.hide()
+        tata.addWidget(self.pita_pembaruan)
+
         # Kartu utama: folder + jumlah foto
         utama, isi = kartu(jarak=16)
         tata.addWidget(utama)
@@ -898,9 +917,8 @@ class JendelaSortir(QMainWindow):
         baris_jenis = QHBoxLayout()
         baris_jenis.setSpacing(10)
         baris_jenis.addWidget(label("Jenis sesi", "Section"))
-        self.tombol_jenis = Tombol("", "Chip")
-        self.tombol_jenis.setCheckable(True)
-        self.tombol_jenis.setChecked(True)  # tampil seperti chip terpilih
+        # Gaya pemilih (oker), bukan chip hitam: tidak tertukar dengan pilihan jumlah di bawahnya.
+        self.tombol_jenis = Tombol("", "Pemilih")
         self.tombol_jenis.setToolTip("Jenis sesi yang dipakai saat sortir. Klik untuk mengganti.")
         self.tombol_jenis.clicked.connect(self._menu_pilih_jenis)
         baris_jenis.addWidget(self.tombol_jenis)
@@ -947,7 +965,7 @@ class JendelaSortir(QMainWindow):
         baris_status.setSpacing(10)
         self.titik = QLabel()
         self.titik.setFixedSize(10, 10)
-        self._set_titik(MATCHA)
+        self._set_titik(OKER)
         self.label_status = label("Siap.", "Status", wrap=True)
         self.label_persen = label("", "Pct")
         baris_status.addWidget(self.titik)
@@ -966,11 +984,10 @@ class JendelaSortir(QMainWindow):
         tata_hasil.setContentsMargins(0, 2, 0, 0)
         tata_hasil.setSpacing(8)
         self.chip_hasil = {}
-        for nama, latar_, tinta in (("Excellent", KORAL_MUDA, KORAL), ("Good", MATCHA_MUDA, MATCHA),
+        for nama, latar_, tinta in (("Excellent", KORAL_MUDA, KORAL), ("Good", OKER_MUDA, OKER),
                                     ("Bad", PASIR, MUTED)):
             chip = label("", "Hasil")
             chip.setStyleSheet(f"background:{latar_}; color:{tinta};")
-            chip.setGraphicsEffect(QGraphicsOpacityEffect(chip))
             self.chip_hasil[nama] = chip
             tata_hasil.addWidget(chip)
         tata_hasil.addStretch(1)
@@ -990,6 +1007,7 @@ class JendelaSortir(QMainWindow):
         tata.setContentsMargins(8, 0, 8, 12)
         tata.setSpacing(16)
         kembali = Tombol("←  Kembali", "Tautan")
+        kembali.setStyleSheet("padding: 8px 14px;")  # area klik cukup besar, sejajar isi kartu
         kembali.clicked.connect(lambda: self.tombol_pengaturan.setChecked(False))
         tata.addWidget(kembali, 0, Qt.AlignmentFlag.AlignLeft)
 
@@ -1176,7 +1194,7 @@ class JendelaSortir(QMainWindow):
         self.tombol_editor = Tombol("Buka editor", "Finalize")
         self.tombol_editor.clicked.connect(self._buka_editor)
         self.tombol_editor.hide()
-        self.tombol_mulai = Tombol("Sortir sekarang  →", "Primary")
+        self.tombol_mulai = Tombol("Sortir sekarang", "Primary")
         self.tombol_mulai.clicked.connect(lambda: self._mulai())
         for b in (self.tombol_belajar, self.tombol_batal, self.tombol_editor, self.tombol_mulai):
             b.setFixedHeight(46)  # radius 23 = setengah tinggi: bentuk pil sempurna
@@ -1239,7 +1257,7 @@ class JendelaSortir(QMainWindow):
         halaman = self.gulir_pengaturan if nyala else self.gulir
         self.halaman.setCurrentWidget(halaman)
         self.bar_aksi.setVisible(not nyala)
-        self.label_sub.setText("Pengaturan" if nyala else "Pilih foto terbaik dari satu sesi.")
+        self.label_sub.setText(f"Pengaturan · versi {__version__}" if nyala else "Pilih momen yang layak dikenang dari satu sesi.")
         if nyala:
             self._perbarui_selera()
             self.gulir_pengaturan.verticalScrollBar().setValue(0)
@@ -1346,7 +1364,6 @@ class JendelaSortir(QMainWindow):
         self.titik.setStyleSheet(f"background:{warna}; border-radius:5px;")
 
     def _menu_pilih_jenis(self):
-        self.tombol_jenis.setChecked(True)  # klik tidak boleh mematikan tampilan "terpilih"
         menu = QMenu(self)
         for nama in self.konfig.daftar_jenis():
             aksi = menu.addAction(self.konfig.nama_tampil(nama))
@@ -1581,6 +1598,9 @@ class JendelaSortir(QMainWindow):
         s.unduh_selesai.connect(self._unduh_visual_selesai)
         s.selera_siap.connect(self._selera_dihitung)
         s.editor_dibuka.connect(self._editor_dibuka)
+        s.pembaruan_ada.connect(self._tawarkan_pembaruan)
+        s.pembaruan_progres.connect(lambda p: self.tombol_pembaruan.setText(f"Mengunduh… {p}%"))
+        s.pembaruan_siap.connect(self._pembaruan_terunduh)
 
     def _atur_data(self, teks):
         self.label_data.setText(teks)
@@ -1772,7 +1792,7 @@ class JendelaSortir(QMainWindow):
     def _gaya_tombol_mulai(self, sekunder):
         """Setelah selesai, 'Buka editor' jadi aksi utama dan sortir turun jadi sekunder.
         Saat siap (folder dipilih), bayangan tombol sortir berdenyut pelan."""
-        self.tombol_mulai.setText("Sortir lagi" if sekunder else "Sortir sekarang  →")
+        self.tombol_mulai.setText("Sortir lagi" if sekunder else "Sortir sekarang")
         self.tombol_mulai.setObjectName("Ghost" if sekunder else "Primary")
         if self._denyut:
             self._denyut.stop()
@@ -1811,7 +1831,7 @@ class JendelaSortir(QMainWindow):
 
     def _perbarui_tombol_editor(self, _teks=None):
         nama = self.pilihan_editor.currentText() if self.editor_terdeteksi else ""
-        self.tombol_editor.setText(f"Buka di {nama}  →" if nama else "Buka editor")
+        self.tombol_editor.setText(f"Buka di {nama}" if nama else "Buka editor")
         self.tombol_editor.setEnabled(bool(nama))
 
     # ---- proses -----------------------------------------------------------
@@ -1883,12 +1903,15 @@ class JendelaSortir(QMainWindow):
             self.chip_hasil["Bad"].setText(f"{bad} Bad")
             self._munculkan_hasil()
             sisa = teks[cocok.end():].strip(" .")
-            self.label_status.setText("Selesai. " + (sisa + "." if sisa else "Cek hasilnya di editor."))
+            # Jumlah juga ditulis di status: tetap terbaca walau chip tergulir ke luar layar.
+            self.label_status.setText(f"Selesai: {ex} Excellent · {good} Good · {bad} Bad."
+                                      + (f" {sisa}." if sisa else ""))
+            QTimer.singleShot(0, self._pas_ukuran)  # jendela memanjang agar baris hasil terlihat
         else:
             self.label_status.setText(teks)
         if sukses and teks.startswith("Belajar selesai"):
             self._perbarui_selera(tawarkan=True)
-        self._set_titik(MATCHA if sukses else KORAL)
+        self._set_titik(OKER if sukses else KORAL)
         if sukses:
             self._atur_progress(100)
             self.tombol_editor.show()
@@ -1901,9 +1924,12 @@ class JendelaSortir(QMainWindow):
         """Chip hasil muncul satu per satu (memudar masuk)."""
         self.baris_hasil.show()
         self._anim_hasil = QSequentialAnimationGroup(self)
+        # Efek opasitas hanya dipasang selama animasi: efek yang tertinggal di dalam area gulir
+        # (di atas bayangan kartu) membuat tulisan chip rusak/tertinggal saat halaman digulir.
         for i, chip in enumerate(self.chip_hasil.values()):
-            efek = chip.graphicsEffect()
+            efek = QGraphicsOpacityEffect(chip)
             efek.setOpacity(0.0)
+            chip.setGraphicsEffect(efek)
             if i:
                 self._anim_hasil.addAnimation(QPauseAnimation(90, self))
             a = QPropertyAnimation(efek, b"opacity", self)
@@ -1912,6 +1938,12 @@ class JendelaSortir(QMainWindow):
             a.setEndValue(1.0)
             a.setEasingCurve(QEasingCurve.Type.OutCubic)
             self._anim_hasil.addAnimation(a)
+
+        def lepas_efek():
+            for chip in self.chip_hasil.values():
+                chip.setGraphicsEffect(None)
+
+        self._anim_hasil.finished.connect(lepas_efek)
         self._anim_hasil.start()
 
     # ---- editor -----------------------------------------------------------
@@ -1940,11 +1972,94 @@ class JendelaSortir(QMainWindow):
 
         threading.Thread(target=kerja, daemon=True).start()
 
+    def _tanya_good_tak_diubah(self, belajar):
+        """Foto Good yang tidak kamu sentuh: setuju, atau sekadar dibiarkan? -> False bila batal."""
+        kotak = QMessageBox(self)
+        kotak.setWindowTitle("Pelajari koreksi")
+        kotak.setText("Foto yang aplikasi beri Good dan tidak kamu ubah, artinya apa?")
+        kotak.setInformativeText("• Tidak dipilih: kamu hanya menandai yang terbaik dan membiarkan sisanya.\n"
+                                 "• Setuju Good: kamu memang memeriksanya dan menganggapnya Good.\n\n"
+                                 "Pilihan ini diingat dan juga dipakai saat folder disortir ulang.")
+        tidak_dipilih = kotak.addButton("Tidak dipilih", QMessageBox.ButtonRole.AcceptRole)
+        setuju = kotak.addButton("Setuju Good", QMessageBox.ButtonRole.AcceptRole)
+        kotak.addButton("Batal", QMessageBox.ButtonRole.RejectRole)
+        kotak.setDefaultButton(tidak_dipilih if belajar.good_tak_diubah() == "Bad" else setuju)
+        for b in kotak.buttons():
+            b.setMinimumWidth(b.fontMetrics().horizontalAdvance(b.text()) + 48)
+        kotak.exec()
+        if kotak.clickedButton() not in (tidak_dipilih, setuju):
+            return False
+        belajar.atur_good_tak_diubah("Bad" if kotak.clickedButton() is tidak_dipilih else "Good")
+        return True
+
+    # ---- pembaruan otomatis -------------------------------------------------
+    def _cek_pembaruan(self):
+        from . import pembaruan
+        if not pembaruan.bisa_memperbarui():  # versi .bat diperbarui lewat git
+            return
+
+        def kerja():
+            try:
+                info = pembaruan.cek_terbaru()
+            except Exception as error:  # offline / GitHub lambat: diam saja, coba lagi lain kali
+                print(f"Cek pembaruan gagal: {error}")
+                return
+            if info:
+                self.sinyal.pembaruan_ada.emit(info)
+
+        threading.Thread(target=kerja, daemon=True).start()
+
+    def _tawarkan_pembaruan(self, info):
+        from . import __version__
+        self._info_pembaruan = info
+        self.label_pembaruan.setText(f"Versi {info['versi']} tersedia (kamu memakai {__version__}).")
+        if info["catatan"]:
+            self.label_pembaruan.setToolTip(info["catatan"][:600])
+        self.pita_pembaruan.show()
+        self._pas_ukuran()
+
+    def _mulai_pembaruan(self):
+        if self.penyortir.sedang_berjalan:
+            QMessageBox.information(self, "Sortir masih berjalan", "Perbarui setelah sortir selesai.")
+            return
+        from . import pembaruan
+        info = self._info_pembaruan
+        self.tombol_pembaruan.setEnabled(False)
+
+        def kerja():
+            try:
+                path = pembaruan.unduh(info, self.sinyal.pembaruan_progres.emit)
+                self.sinyal.pembaruan_siap.emit(path, "")
+            except Exception as error:
+                self.sinyal.pembaruan_siap.emit("", str(error))
+
+        threading.Thread(target=kerja, daemon=True).start()
+
+    def _pembaruan_terunduh(self, path, galat):
+        from . import pembaruan
+        if galat:
+            self.tombol_pembaruan.setEnabled(True)
+            self.tombol_pembaruan.setText("Coba lagi")
+            QMessageBox.warning(self, "Pembaruan gagal", galat)
+            return
+        self.tombol_pembaruan.setText("Memasang…")
+        try:
+            pembaruan.pasang(path)
+        except Exception as error:
+            self.tombol_pembaruan.setEnabled(True)
+            self.tombol_pembaruan.setText("Coba lagi")
+            QMessageBox.warning(self, "Pembaruan gagal", str(error))
+            return
+        self.close()  # lewat closeEvent: pengaturan tersimpan; skrip pengganti lalu membuka versi baru
+
     def _pelajari_koreksi(self):
         if not self.folder or not self.jumlah_foto:  # folder lama yang hanya jadi titik awal dialog tidak dihitung
             QMessageBox.information(self, "Pilih folder dulu", "Pilih folder sesi berisi foto yang ingin dipelajari.")
             return
         from . import belajar
+        from .cache import CacheHasil
+        if CacheHasil(self.folder, tanda="").prediksi and not self._tanya_good_tak_diubah(belajar):
+            return
         try:
             tercatat, diubah = belajar.kumpulkan_koreksi(self.folder, konfig=self.konfig)
         except Exception as error:
@@ -1954,7 +2069,7 @@ class JendelaSortir(QMainWindow):
             from .cache import CacheHasil
             if not CacheHasil(self.folder, tanda="").prediksi:
                 if tanya(self, "Pelajari pilihan yang sudah ada",
-                         "Folder ini belum pernah disortir oleh Sortir AI.\n\n"
+                         "Folder ini belum pernah disortir oleh Singularity.\n\n"
                          "Aplikasi bisa menilai foto-fotonya dulu (memakai token Gemini) lalu "
                          "membandingkan dengan rating yang sudah kamu atau klienmu berikan. "
                          "File fotomu tidak diubah sama sekali.\n\n"
@@ -2221,6 +2336,69 @@ def buat_ikon_gir(warna):
     return QIcon(pix)
 
 
+def gambar_logo(p, kotak, lengkung=ARANG, matahari=KREM, jalan=KREM):
+    """Logo Lintas Waktu (lengkung pintu, matahari, jalan berliku), dipasang di tengah `kotak`."""
+    w, h = 55, 64
+    s = min(kotak.width() / w, kotak.height() / h)
+    x = kotak.x() + (kotak.width() - w * s) / 2
+    y = kotak.y() + (kotak.height() - h * s) / 2
+
+    def t(a, b):
+        return QPointF(x + a * s, y + b * s)
+
+    pintu = QPainterPath()
+    pintu.moveTo(t(0, h))
+    pintu.lineTo(t(0, 26))
+    pintu.arcTo(QRectF(x, y, w * s, 52 * s), 180, -180)
+    pintu.lineTo(t(w, h))
+    pintu.closeSubpath()
+    j = QPainterPath(t(27.5, 34.6))
+    j.cubicTo(t(38, 40.5), t(50, 43), t(48, 49.5))
+    j.cubicTo(t(46, 55), t(22, 56), t(15, h))
+    j.lineTo(t(33, h))
+    j.cubicTo(t(40, 58.5), t(54, 58), t(52.5, 48))
+    j.cubicTo(t(51, 41), t(37, 38.5), t(28.3, 33.6))
+    j.closeSubpath()
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(lengkung))
+    p.drawPath(pintu)
+    p.setBrush(QColor(matahari))
+    p.drawEllipse(t(27.3, 23.7), 6.2 * s, 6.2 * s)
+    p.setBrush(QColor(jalan))
+    p.drawPath(pintu.intersected(j))
+    p.restore()
+
+
+def buat_pixmap_logo(ukuran):
+    """Versi terang untuk di atas kertas: lengkung arang, matahari & jalan krem."""
+    rasio = QGuiApplication.primaryScreen().devicePixelRatio() if QGuiApplication.primaryScreen() else 1.0
+    pix = QPixmap(round(ukuran * rasio), round(ukuran * rasio))
+    pix.setDevicePixelRatio(rasio)
+    pix.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pix)
+    gambar_logo(p, QRectF(0, 0, ukuran, ukuran))
+    p.end()
+    return pix
+
+
+def buat_gambar_ikon_aplikasi(ukuran):
+    """Versi gelap untuk taskbar: kotak arang membulat, lengkung krem, matahari oker."""
+    img = QImage(ukuran, ukuran, QImage.Format.Format_ARGB32)
+    img.fill(Qt.GlobalColor.transparent)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(ARANG))
+    p.drawRoundedRect(QRectF(0, 0, ukuran, ukuran), ukuran * 0.22, ukuran * 0.22)
+    tepi = ukuran * 0.2
+    gambar_logo(p, QRectF(tepi, tepi * 0.95, ukuran - 2 * tepi, ukuran - 2 * tepi),
+                lengkung="#F3EFE7", matahari=SENJA, jalan=ARANG)
+    p.end()
+    return img
+
+
 def buat_ikon_folder(warna, centang=False):
     pix, p = _kanvas(68)
     jalur = QPainterPath()
@@ -2235,13 +2413,9 @@ def buat_ikon_folder(warna, centang=False):
     jalur.lineTo(14, 56)
     jalur.quadTo(8, 56, 8, 50)
     jalur.closeSubpath()
-    # Gaya logo: badan matcha padat dengan kilau lembut, bintang krem, aksen koral.
-    dasar = QColor(warna)
-    kilau = QRadialGradient(QPointF(20, 18), 52)
-    kilau.setColorAt(0.0, dasar.lighter(128))
-    kilau.setColorAt(1.0, dasar.darker(112))
+    # Gaya logo: badan arang polos, matahari oker terbit di dalamnya; centang krem bila terpilih.
     p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(kilau)
+    p.setBrush(QColor(warna))
     p.drawPath(jalur)
     if centang:  # folder sudah dipilih
         pena = _pena(KREM, 4.0)
@@ -2249,26 +2423,10 @@ def buat_ikon_folder(warna, centang=False):
         p.drawLine(QPointF(25, 38), QPointF(31.5, 44.5))
         p.drawLine(QPointF(31.5, 44.5), QPointF(44, 31))
     else:
-        p.setBrush(QColor(KREM))
-        p.drawPath(_bintang(QPointF(34, 38), 11))
-        p.setBrush(QColor(KORAL))
-        p.drawPath(_bintang(QPointF(49, 29), 5.5))
+        p.setBrush(QColor(SENJA))
+        p.drawEllipse(QPointF(34, 38), 7, 7)
     p.end()
     return QIcon(pix)
-
-
-def _bintang(pusat, r):
-    """Bintang empat sudut dengan sisi melengkung ke dalam, seperti pada logo."""
-    jalur = QPainterPath(QPointF(pusat.x(), pusat.y() - r))
-    titik = [QPointF(pusat.x() + r, pusat.y()), QPointF(pusat.x(), pusat.y() + r),
-             QPointF(pusat.x() - r, pusat.y()), QPointF(pusat.x(), pusat.y() - r)]
-    sebelum = jalur.currentPosition()
-    for t in titik:
-        # Titik kendali sedikit keluar dari pusat agar bintang "gemuk", tidak lancip seperti jarum.
-        kendali = pusat + ((sebelum + t) / 2 - pusat) * 0.28
-        jalur.quadTo(kendali, t)
-        sebelum = t
-    return jalur
 
 
 def buat_ikon_bulat(warna):
@@ -2311,8 +2469,11 @@ def main():
         app.styleHints().setColorScheme(Qt.ColorScheme.Light)
     except AttributeError:  # Qt < 6.8
         pass
-    app.setApplicationName("Sortir AI")
+    app.setApplicationName("Singularity")
     app.setWindowIcon(QIcon(PATH_IKON))
+    palet = app.palette()  # placeholder bawaan Qt terlalu pucat di atas pasir
+    palet.setColor(palet.ColorRole.PlaceholderText, QColor(FAINT))
+    app.setPalette(palet)
     app.setStyleSheet(stylesheet())
     app.setFont(QFont("Segoe UI", 10))
     jendela = JendelaSortir()

@@ -129,6 +129,26 @@ def test_tentukan_status_global_dan_grup():
     assert status["c"] == "Good"
 
 
+def test_ambang_good_ikut_median_bila_model_murah_hati():
+    # 30 foto beda momen, skor 61..90 (semua di atas 60): tanpa ambang relatif semuanya Good.
+    infos = [_info(f"m{i}", i) for i in range(30)]
+    nilai = {f"m{i}": {"skor": 61 + i, "cacat": [], "terbaik": True} for i in range(30)}
+    status, _ = core.tentukan_status(infos, nilai, target_excellent=1)
+    assert sum(v == "Bad" for v in status.values()) == 15        # separuh bawah sesi ini
+    assert status["m0"] == "Bad" and status["m15"] == "Good" and status["m29"] == "Excellent"
+
+
+def test_skor_lemah_dan_burst_tidak_diloloskan():
+    # Skor 40-59 = "lemah" di PROMPT -> Bad, bukan Good.
+    status, _ = core.tentukan_status([_info("x", 0)], {"x": {"skor": 55, "cacat": [], "terbaik": True}}, 1)
+    assert status["x"] == "Bad"
+    # Burst 5 frame yang semuanya bagus dan berdekatan: hanya yang terbaik, sisanya mengulang -> Bad.
+    infos = [_info(k, 7) for k in "pqrst"]
+    nilai = {k: {"skor": s, "cacat": [], "terbaik": k == "p"} for k, s in zip("pqrst", (70, 68, 67, 66, 65))}
+    status, _ = core.tentukan_status(infos, nilai, target_excellent=5)
+    assert status == {"p": "Good", "q": "Bad", "r": "Bad", "s": "Bad", "t": "Bad"}
+
+
 def test_aturan_wajah():
     kedip = {"eyeBlinkLeft": 0.9, "eyeBlinkRight": 0.8}
     assert wajah.nilai_dari_blendshape(kedip) == (True, False, False)
@@ -192,6 +212,7 @@ def test_pipeline_ujung_ke_ujung_dengan_cache_dan_belajar(folder, monkeypatch, t
     data_dir = tmp_path_factory.mktemp("appdata")
     monkeypatch.setattr(belajar, "FOLDER_DATA", str(data_dir))
     monkeypatch.setattr(belajar, "FILE_DATA", str(data_dir / "data_latihan.json"))
+    monkeypatch.setattr(belajar, "FILE_PREFERENSI", str(data_dir / "preferensi.json"))
     monkeypatch.setattr(core, "KlienGemini", GeminiTiruan)
     # Gambar uji berupa mozaik acak yang bagi CLIP tampak "sama"; uji jalur dHash di sini,
     # jalur CLIP diuji terpisah dengan vektor terkendali.
@@ -230,6 +251,14 @@ def test_pipeline_ujung_ke_ujung_dengan_cache_dan_belajar(folder, monkeypatch, t
     assert belajar.kumpulkan_koreksi(str(folder)) == (6, 1)
     total, setuju = belajar.ringkasan()
     assert total == 6 and setuju == 83
+    # Kamu hanya menandai yang terbaik: Good yang tidak disentuh dicatat sebagai Bad.
+    from sortir_ai.cache import CacheHasil
+    good_dibiarkan = sum(p["status"] == "Good" and p["file"] != "a_tajam.jpg"
+                         for p in CacheHasil(str(folder), tanda="").prediksi.values())
+    belajar.atur_good_tak_diubah("Bad")
+    assert belajar.kumpulkan_koreksi(str(folder)) == (6, 1 + good_dibiarkan)
+    belajar.atur_good_tak_diubah("Good")
+    belajar.kumpulkan_koreksi(str(folder))
 
     # Jalan ulang: semua dari cache (termasuk babak final), 0 panggilan API.
     jalankan()
@@ -312,6 +341,11 @@ def test_batas_data_dan_arsip(tmp_path, monkeypatch):
     monkeypatch.setattr(belajar, "FILE_ARSIP", str(tmp_path / "arsip.json"))
     monkeypatch.setattr(belajar, "FOLDER_DATA", str(tmp_path))
     monkeypatch.setattr(belajar, "MAKS_DATA", 5)
+    monkeypatch.setattr(belajar, "FILE_PREFERENSI", str(tmp_path / "preferensi.json"))
+    assert belajar.good_tak_diubah() == "Good"            # bawaan: dibiarkan Good = setuju
+    belajar.atur_good_tak_diubah("Bad")
+    assert belajar.good_tak_diubah() == "Bad"
+    belajar.atur_good_tak_diubah("Good")
     belajar._simpan({str(i): {"waktu": i, "akhir": "Good", "prediksi": "Good"} for i in range(8)})
     assert sorted(belajar._muat()) == ["3", "4", "5", "6", "7"]  # yang paling lama dibuang
     assert belajar.mulai_selera_baru() == 5 and belajar._muat() == {} and belajar.ada_arsip()
@@ -530,3 +564,34 @@ def test_jenis_sesi_buatan_sendiri():
         k2.tambah_jenis(f"Jenis {i}")
     with pytest.raises(ValueError):
         k2.tambah_jenis("Satu lagi")
+
+
+def test_pembaruan_versi_rilis_dan_unduh(tmp_path, monkeypatch):
+    import hashlib
+    from sortir_ai import pembaruan
+    assert pembaruan.lebih_baru("v1.0.10", "1.0.9") and not pembaruan.lebih_baru("1.0", "1.0.0")
+    assert not pembaruan.lebih_baru("v0.9.9", "1.0.0")
+
+    isi = b"exe baru" * 1000
+    exe = tmp_path / "rilis.exe"
+    exe.write_bytes(isi)
+    rilis = {"tag_name": "v9.0.0", "body": "Catatan", "assets": [
+        {"name": "lain.zip", "browser_download_url": "x", "size": 1},
+        {"name": "Singularity.exe", "browser_download_url": exe.as_uri(), "size": len(isi),
+         "digest": "sha256:" + hashlib.sha256(isi).hexdigest()}]}
+    info = pembaruan.baca_rilis(rilis)
+    assert info["versi"] == "9.0.0" and info["ukuran"] == len(isi)
+    assert pembaruan.baca_rilis({**rilis, "prerelease": True}) is None      # pra-rilis diabaikan
+    assert pembaruan.baca_rilis({**rilis, "assets": []}) is None            # tanpa .exe
+
+    monkeypatch.setattr(pembaruan, "FOLDER", str(tmp_path / "unduhan"))
+    progres = []
+    path = pembaruan.unduh(info, progres.append)
+    assert open(path, "rb").read() == isi and progres[-1] == 100
+    with pytest.raises(ValueError):                                         # file dirusak -> ditolak
+        pembaruan.unduh({**info, "sha256": "0" * 64})
+    assert not any(n.endswith(".part") for n in os.listdir(tmp_path / "unduhan"))
+
+    bat = pembaruan.skrip_ganti(r"C:\baru.exe", r"C:\app\Singularity.exe", (111, 222))
+    assert '"PID eq 111"' in bat and '"PID eq 222"' in bat and r'copy /y "C:\baru.exe"' in bat
+    assert not pembaruan.bisa_memperbarui()                                 # tes berjalan sebagai .py

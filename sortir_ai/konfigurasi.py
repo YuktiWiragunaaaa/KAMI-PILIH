@@ -15,7 +15,9 @@ PRESET = {
     "Umum": ({"momen": 1.0, "ekspresi": 1.0, "gestur": 1.0, "teknis": 1.0}, ""),
     "Wedding": ({"momen": 1.5, "ekspresi": 1.3, "gestur": 1.0, "teknis": 0.8},
                 "Utamakan momen emosional pengantin dan keluarga: tatapan, tawa, haru. "
-                "Foto detail (cincin, dekorasi) boleh bagus bila bersih dan tajam."),
+                "Pengantin adalah subjek utama: frame tanpa pengantin di momen inti dinilai rendah. "
+                "Detail cincin yang tajam dan indah termasuk foto kunci album. "
+                "Foto bersama keluarga hanya bagus bila semua wajah terlihat dan mata terbuka."),
     "Prewed": ({"momen": 1.0, "ekspresi": 1.4, "gestur": 1.3, "teknis": 1.0},
                "Chemistry pasangan dan pose yang natural lebih penting daripada momen besar. "
                "Hargai komposisi dan cahaya yang indah."),

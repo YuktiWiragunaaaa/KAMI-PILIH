@@ -17,6 +17,7 @@ from .cache import CacheHasil
 FOLDER_DATA = os.path.join(os.getenv("APPDATA", os.path.expanduser("~")), "SortirAI")
 FILE_DATA = os.path.join(FOLDER_DATA, "data_latihan.json")
 FILE_ARSIP = os.path.join(FOLDER_DATA, "data_latihan_arsip.json")  # satu slot: selera sebelumnya
+FILE_PREFERENSI = os.path.join(FOLDER_DATA, "preferensi_belajar.json")
 MAKS_DATA = 5000  # foto terbaru yang disimpan; yang paling lama dibuang (~12 MB)
 
 
@@ -57,6 +58,26 @@ def _simpan(data, path=None):
     os.replace(tmp, path)
 
 
+def good_tak_diubah():
+    """Arti foto yang aplikasi beri Good dan TIDAK kamu ubah: "Good" (kamu setuju) atau
+    "Bad" (kamu hanya memilih yang terbaik dan membiarkan sisanya). Dipakai juga saat
+    koreksi dicatat otomatis sebelum sortir ulang, jadi disimpan di file, bukan di UI."""
+    try:
+        with open(FILE_PREFERENSI, "r", encoding="utf-8") as f:
+            nilai = json.load(f).get("good_tak_diubah")
+    except (OSError, ValueError, AttributeError):
+        nilai = None
+    return nilai if nilai in ("Good", "Bad") else "Good"
+
+
+def atur_good_tak_diubah(nilai):
+    if nilai not in ("Good", "Bad"):
+        raise ValueError(nilai)
+    os.makedirs(FOLDER_DATA, exist_ok=True)
+    with open(FILE_PREFERENSI, "w", encoding="utf-8") as f:
+        json.dump({"good_tak_diubah": nilai}, f)
+
+
 def kumpulkan_koreksi(folder, cache=None, konfig=None, tanpa_rating=None):
     """Baca rating akhir di folder, simpan sebagai data latihan.
     tanpa_rating: status untuk foto tanpa rating sama sekali (mis. "Bad" = tidak dipilih klien);
@@ -77,6 +98,8 @@ def kumpulkan_koreksi(folder, cache=None, konfig=None, tanpa_rating=None):
             continue
         # Bila JPEG dan sidecar berbeda, ambil yang tidak sama dengan prediksi (itu yang kamu ubah).
         akhir = next((s for s in status_file if s != pred["status"]), pred["status"])
+        if akhir == pred["status"] == "Good":
+            akhir = good_tak_diubah()  # dibiarkan Good: setuju, atau sekadar tidak disentuh?
         data[f"{os.path.normcase(os.path.abspath(folder))}|{kunci}"] = {
             "fitur": cache.fitur.get(kunci, {}),
             "ai": cache.data.get(kunci) or cache.hasil_semua.get(kunci),

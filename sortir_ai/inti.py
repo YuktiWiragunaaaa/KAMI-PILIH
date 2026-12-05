@@ -46,19 +46,21 @@ MODEL_GEMINI_DEFAULT = "gemini-3.6-flash"
 MODEL_GEMINI_OPTIONS = ("gemini-3.6-flash", "gemini-3.5-flash-lite")
 # Dicoba berurutan bila model pilihan terus 503 (server penuh).
 MODEL_GEMINI_CADANGAN = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-lite-latest")
-VERSI_PROMPT = "v3-momen"
+VERSI_PROMPT = "v4-subjek-grup"
 MAKS_PER_GRUP = 8          # burst panjang dipangkas ke 8 frame tertajam sebelum ke AI
-SKOR_MIN_EXCELLENT = 70
-SKOR_MIN_GOOD = 50
+SKOR_MIN_EXCELLENT = 75   # = jangkar "sangat bagus" di PROMPT
+SKOR_MIN_GOOD = 60        # = jangkar "bagus" di PROMPT; 40-59 "lemah" -> Bad
 SELISIH_KALAH_GRUP = 10    # frame yang kalah >= 10 poin dari saudara terbaiknya -> Bad
-SKOR_MAKS_ADA_TERPEJAM = 55  # foto grup dengan sebagian wajah terpejam: boleh Good, bukan Excellent
+SKOR_MAKS_ADA_TERPEJAM = 70  # foto grup dengan sebagian wajah terpejam: boleh Good, bukan Excellent
+MIN_FOTO_AMBANG_RELATIF = 20  # folder sekecil ini terlalu sedikit untuk median yang bermakna
+MAKS_GOOD_PER_GRUP = 1     # hanya frame terbaik, tanpa cadangan; frame mirip lainnya hanya mengulang -> Bad
 UKURAN_KELOMPOK_FINAL = 6
 BONUS_FINAL = 8            # peringkat 1 di kelompok final +8, terakhir -8
-CACAT_FATAL = {"blur", "salah_fokus", "mata_tertutup", "subjek_tertutup"}
+CACAT_FATAL = {"blur", "salah_fokus", "mata_tertutup", "subjek_tertutup", "subjek_hilang"}
 KODE_CACAT = (
     "blur", "salah_fokus", "mata_tertutup", "ekspresi_canggung", "terpotong_mengganggu",
     "komposisi_berantakan", "subjek_tertutup", "over_exposure", "under_exposure",
-    "noise_berat", "horizon_miring", "latar_mengganggu", "momen_datar",
+    "noise_berat", "horizon_miring", "latar_mengganggu", "momen_datar", "subjek_hilang",
 )
 
 
@@ -130,7 +132,8 @@ Yang paling membedakan foto bagus dari foto biasa adalah MOMEN. Periksa tiap fot
 - gestur (0-10): tangan, postur, dan interaksi terlihat wajar dan terbaca? Rendah bila tangan
   canggung, badan tertutup orang lain, atau subjek saling membelakangi tanpa cerita.
 - teknis (0-10): fokus tepat di mata/subjek, exposure, komposisi, latar bersih.
-Tanpa manusia (produk, dekorasi, lanskap): momen = kekuatan cerita/detail, ekspresi = 5.
+Foto detail yang SENGAJA tanpa manusia (cincin, dekorasi, produk, lanskap): momen = kekuatan
+cerita/detail, ekspresi = 5. Ini BERBEDA dengan frame acara yang subjeknya hilang (lihat aturan 8).
 
 Lalu beri skor akhir 0-100 dengan jangkar KETAT:
 - 90-100 hero shot: momen puncak + ekspresi kuat + teknis tepat. Layak cover. Sangat jarang.
@@ -149,7 +152,16 @@ Aturan wajib:
 5. Jangan murah hati: rata-rata folder normal sekitar 55; 85+ hanya ±1 dari 10 foto.
 6. Dalam satu grup, tandai tepat satu terbaik_di_grup=true (momen dan ekspresi terbaik,
    lalu fokus), dan beri frame yang lebih lemah skor lebih rendah.
-7. "cacat" hanya boleh berisi kode dari daftar ini yang benar-benar terlihat:
+7. Foto bersama / foto grup: nilai dari wajah yang PALING lemah, bukan rata-rata. Semua wajah
+   harus terlihat, mata terbuka, tidak ada yang terpotong atau tertutup orang lain, dan
+   sebagian besar melihat ke arah yang sama. Satu orang terpejam/menoleh/terpotong = maks 55.
+   Di antara frame foto bersama yang mirip, frame dengan wajah paling lengkap yang terbaik.
+8. Frame acara yang subjek utamanya hilang, keluar frame, hanya terlihat sebagian badan
+   tanpa wajah, atau hanya berisi tamu lalu-lalang/kursi kosong = cacat "subjek_hilang",
+   skor maks 35. Jangan anggap frame seperti ini sebagai foto detail.
+9. Detail kunci (cincin, buket, sepatu, undangan) yang tajam, bersih, dan komposisinya kuat
+   layak 75+; detail biasa atau berulang 50-65; detail kabur/berantakan = buang.
+10. "cacat" hanya boleh berisi kode dari daftar ini yang benar-benar terlihat:
    {", ".join(KODE_CACAT)}.
 
 Keluarkan satu entri untuk SETIAP ID yang dikirim. Isi nilai aspek sebelum skor."""
@@ -347,14 +359,27 @@ def tentukan_status(daftar_info, nilai_ai, target_excellent, bonus=None, vektor=
         status[info.path] = "Bad" if fatal or skor < SKOR_MIN_GOOD else "Good"
         per_grup.setdefault(info.grup, []).append((info, n))
 
+    # Model yang murah hati (rata-rata skornya di atas ambang Good) membuat hampir semua foto
+    # Good. Untuk folder yang cukup besar, ambang Good naik ke median skor folder, supaya
+    # "Good" berarti di atas rata-rata sesi ini, bukan sekadar tidak rusak.
+    skor_dinilai = sorted(skor_efektif.values())
+    batas_good = SKOR_MIN_GOOD
+    if len(skor_dinilai) >= MIN_FOTO_AMBANG_RELATIF:
+        batas_good = max(SKOR_MIN_GOOD, skor_dinilai[len(skor_dinilai) // 2])
+        for path, skor in skor_efektif.items():
+            if status[path] == "Good" and skor < batas_good:
+                status[path] = "Bad"
+
     kandidat = []
     for anggota in per_grup.values():
         anggota.sort(key=lambda x: (skor_efektif[x[0].path] + bonus.get(x[0].kunci, 0),
                                     x[1]["terbaik"], x[0].ketajaman), reverse=True)
         juara = anggota[0][0]
-        for info, _ in anggota[1:]:
+        for urutan, (info, _) in enumerate(anggota[1:], start=1):
             if skor_efektif[juara.path] - skor_efektif[info.path] >= SELISIH_KALAH_GRUP:
                 status[info.path] = "Bad"  # frame kembar yang jelas kalah
+            elif urutan >= MAKS_GOOD_PER_GRUP:
+                status[info.path] = "Bad"  # momen yang sama sudah terwakili, jangan diulang-ulang
         if status[juara.path] == "Good" and skor_efektif[juara.path] >= SKOR_MIN_EXCELLENT:
             kandidat.append(juara)
 
