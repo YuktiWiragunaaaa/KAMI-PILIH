@@ -595,3 +595,24 @@ def test_pembaruan_versi_rilis_dan_unduh(tmp_path, monkeypatch):
     bat = pembaruan.skrip_ganti(r"C:\baru.exe", r"C:\app\Singularity.exe", (111, 222))
     assert '"PID eq 111"' in bat and '"PID eq 222"' in bat and r'copy /y "C:\baru.exe"' in bat
     assert not pembaruan.bisa_memperbarui()                                 # tes berjalan sebagai .py
+
+
+def test_pisah_salin_pindah(tmp_path):
+    import json
+    from sortir_ai import pisah
+    from sortir_ai.cache import FILE_CACHE
+    for n in ["a.jpg", "a.CR3", "a.xmp", "b.jpg", "c.jpg"]:
+        (tmp_path / n).write_bytes(b"x" * 10)
+    prediksi = {"1": {"file": "a.jpg", "status": "Excellent"},
+                "2": {"file": "b.jpg", "status": "Good"},
+                "3": {"file": "c.jpg", "status": "Bad"}}
+    (tmp_path / FILE_CACHE).write_text(json.dumps({"prediksi": prediksi}), encoding="utf-8")
+    hasil = pisah.jalankan(str(tmp_path), ["Excellent", "Good"])
+    dasar = tmp_path / "Singularity"
+    assert sorted(p.name for p in (dasar / "1 Excellent").iterdir()) == ["a.CR3", "a.jpg", "a.xmp"]
+    assert hasil["Excellent"] == 3 and hasil["Good"] == 1 and not (dasar / "3 Bad").exists()
+    assert (tmp_path / "a.jpg").exists()  # salin: asli utuh
+    assert pisah.jalankan(str(tmp_path), ["Excellent", "Good"])["dilewati"] == 4
+    lain = tmp_path / "lain"
+    hasil = pisah.jalankan(str(tmp_path), ["Bad"], pindah=True, tujuan=str(lain))
+    assert hasil["Bad"] == 1 and (lain / "3 Bad" / "c.jpg").exists() and not (tmp_path / "c.jpg").exists()

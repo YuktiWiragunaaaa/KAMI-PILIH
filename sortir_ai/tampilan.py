@@ -44,7 +44,10 @@ from PySide6.QtWidgets import (
     QAbstractButton,
     QApplication,
     QButtonGroup,
+    QCheckBox,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QFrame,
     QGraphicsDropShadowEffect,
@@ -59,6 +62,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QRadioButton,
     QScrollArea,
     QSlider,
     QStackedWidget,
@@ -224,6 +228,8 @@ class Sinyal(QObject):
     editor_dibuka = Signal(str, bool)
     unduh_progres = Signal(int)
     unduh_selesai = Signal(str)  # "" = sukses, selain itu pesan galat
+    pisah_progres = Signal(int)
+    pisah_selesai = Signal(object, str)  # (jumlah per status, pesan galat)
     selera_siap = Signal(object)  # (tanda_data, laporan, uji_visual, tawarkan)
     pembaruan_ada = Signal(dict)
     pembaruan_progres = Signal(int)
@@ -991,6 +997,10 @@ class JendelaSortir(QMainWindow):
             self.chip_hasil[nama] = chip
             tata_hasil.addWidget(chip)
         tata_hasil.addStretch(1)
+        self.tombol_pisah = Tombol("Pisahkan ke folder…", "Tautan")
+        self.tombol_pisah.setToolTip("Salin atau pindahkan foto ke folder Excellent / Good / Bad, tanpa editor")
+        self.tombol_pisah.clicked.connect(self._pisahkan_ke_folder)
+        tata_hasil.addWidget(self.tombol_pisah)
         self.baris_hasil.hide()
         stat.addWidget(self.baris_hasil)
         self.label_data = label("", "Help", wrap=True)
@@ -1598,6 +1608,8 @@ class JendelaSortir(QMainWindow):
         s.unduh_selesai.connect(self._unduh_visual_selesai)
         s.selera_siap.connect(self._selera_dihitung)
         s.editor_dibuka.connect(self._editor_dibuka)
+        s.pisah_progres.connect(lambda p: self.tombol_pisah.setText(f"Memisahkan… {p}%"))
+        s.pisah_selesai.connect(self._pisah_selesai)
         s.pembaruan_ada.connect(self._tawarkan_pembaruan)
         s.pembaruan_progres.connect(lambda p: self.tombol_pembaruan.setText(f"Mengunduh… {p}%"))
         s.pembaruan_siap.connect(self._pembaruan_terunduh)
@@ -1788,6 +1800,17 @@ class JendelaSortir(QMainWindow):
         self.baris_hasil.hide()
         self.tombol_editor.hide()
         self._gaya_tombol_mulai(sekunder=False)
+        # Folder yang pernah disortir: tampilkan hasil terakhir, agar bisa langsung dipisahkan.
+        from . import pisah
+        hitung = {}
+        for st in pisah.status_folder(self.folder).values():
+            hitung[st] = hitung.get(st, 0) + 1
+        if hitung:
+            self.chip_hasil["Excellent"].setText(f"★  {hitung.get('Excellent', 0)} Excellent")
+            self.chip_hasil["Good"].setText(f"{hitung.get('Good', 0)} Good")
+            self.chip_hasil["Bad"].setText(f"{hitung.get('Bad', 0)} Bad")
+            self.baris_hasil.show()
+            self.label_status.setText("Hasil sortir terakhir folder ini.")
 
     def _gaya_tombol_mulai(self, sekunder):
         """Setelah selesai, 'Buka editor' jadi aksi utama dan sortir turun jadi sekunder.
@@ -1950,6 +1973,44 @@ class JendelaSortir(QMainWindow):
     def _mulai_riak(self):
         if self.tombol_editor.isVisible() and self.tombol_editor.isEnabled():
             self.riak_editor.mulai()
+
+    # ---- pisahkan ke folder ---------------------------------------------------
+    def _pisahkan_ke_folder(self):
+        from . import pisah
+        if not self.folder or not pisah.status_folder(self.folder):
+            QMessageBox.information(self, "Belum ada hasil", "Sortir folder ini dulu.")
+            return
+        dialog = DialogPisah(self, self.folder, self.pengaturan)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        status, pindah, tujuan = dialog.pilihan()
+        self.tombol_pisah.setEnabled(False)
+        self._tujuan_pisah = tujuan or os.path.join(self.folder, pisah.NAMA_FOLDER_HASIL)
+        folder = self.folder
+
+        def kerja():
+            try:
+                hasil = pisah.jalankan(folder, status, pindah=pindah, tujuan=tujuan,
+                                       progres=self.sinyal.pisah_progres.emit)
+                self.sinyal.pisah_selesai.emit(hasil, "")
+            except Exception as error:
+                self.sinyal.pisah_selesai.emit(None, f"{type(error).__name__}: {error}")
+
+        threading.Thread(target=kerja, daemon=True).start()
+
+    def _pisah_selesai(self, hasil, galat):
+        self.tombol_pisah.setEnabled(True)
+        self.tombol_pisah.setText("Pisahkan ke folder…")
+        if galat:
+            QMessageBox.warning(self, "Gagal memisahkan", galat)
+            return
+        bagian = [f"{n} file {s}" for s, n in hasil.items() if s != "dilewati" and n]
+        teks = ", ".join(bagian) or "Tidak ada file baru"
+        if hasil["dilewati"]:
+            teks += f" ({hasil['dilewati']} sudah ada, dilewati)"
+        self.label_status.setText(f"Dipisahkan: {teks}.")
+        if os.path.isdir(self._tujuan_pisah):
+            os.startfile(self._tujuan_pisah)  # langsung tunjukkan hasilnya di Explorer
 
     def _buka_editor(self):
         nama = self.pilihan_editor.currentText()
@@ -2286,6 +2347,110 @@ class JendelaSortir(QMainWindow):
         self._simpan_tertunda.stop()
         self._simpan_konfig()
         event.accept()
+
+
+class DialogPisah(QDialog):
+    """Pilihan memisahkan hasil sortir: status mana, salin/pindah, dan ke mana. Diingat."""
+
+    def __init__(self, induk, folder, pengaturan):
+        super().__init__(induk)
+        from . import pisah
+        self.pengaturan = pengaturan
+        self.setWindowTitle("Pisahkan ke folder")
+        self.setMinimumWidth(460)
+        hitung = {s: 0 for s in pisah.URUTAN}
+        for st in pisah.status_folder(folder).values():
+            hitung[st] = hitung.get(st, 0) + 1
+        tata = QVBoxLayout(self)
+        tata.setSpacing(10)
+
+        tata.addWidget(label("Foto yang dipisahkan", "Section"))
+        tersimpan = pengaturan.value("pisah_status", "Excellent,Good", str).split(",")
+        self.cek = {}
+        for st in pisah.URUTAN:
+            c = QCheckBox(f"{st}  ({hitung[st]} foto)")
+            c.setChecked(st in tersimpan)
+            self.cek[st] = c
+            tata.addWidget(c)
+
+        tata.addWidget(label("Caranya", "Section"))
+        self.salin = QRadioButton("Salin: folder asli tetap utuh (disarankan)")
+        self.pindah = QRadioButton("Pindahkan: hemat ruang, tapi folder asli terpecah")
+        grup = QButtonGroup(self)
+        grup.addButton(self.salin)
+        grup.addButton(self.pindah)
+        (self.pindah if pengaturan.value("pisah_pindah", False, bool) else self.salin).setChecked(True)
+        tata.addWidget(self.salin)
+        tata.addWidget(self.pindah)
+        self.peringatan = label("Foto yang dipindah hilang dari katalog Lightroom / Capture One yang sudah "
+                                "mengimpor folder ini, dan tidak bisa dipelajari lewat Pelajari koreksi.",
+                                "Help", wrap=True)
+        tata.addWidget(self.peringatan)
+        self.pindah.toggled.connect(self.peringatan.setVisible)
+        self.peringatan.setVisible(self.pindah.isChecked())
+
+        tata.addWidget(label("Ke mana", "Section"))
+        self.di_sesi = QRadioButton(f"Di dalam folder sesi  (…\\{os.path.basename(folder)}\\{pisah.NAMA_FOLDER_HASIL})")
+        self.di_lain = QRadioButton("Folder lain:")
+        grup2 = QButtonGroup(self)
+        grup2.addButton(self.di_sesi)
+        grup2.addButton(self.di_lain)
+        self.tujuan_lain = pengaturan.value("pisah_tujuan_lain", "", str)
+        baris = QHBoxLayout()
+        baris.addWidget(self.di_lain)
+        self.label_lain = label("", "Info")
+        baris.addWidget(self.label_lain, 1)
+        pilih = Tombol("Pilih…", "Tautan")
+        pilih.clicked.connect(self._pilih_lain)
+        baris.addWidget(pilih)
+        tata.addWidget(self.di_sesi)
+        tata.addLayout(baris)
+        self._nama_sesi = os.path.basename(folder)
+        self._tampilkan_lain()
+        (self.di_lain if pengaturan.value("pisah_di_lain", False, bool) and self.tujuan_lain
+         else self.di_sesi).setChecked(True)
+
+        tombol = QDialogButtonBox()
+        self.ok = tombol.addButton("Pisahkan", QDialogButtonBox.ButtonRole.AcceptRole)
+        self.ok.setDefault(True)
+        tombol.addButton("Batal", QDialogButtonBox.ButtonRole.RejectRole)
+        tombol.accepted.connect(self.accept)
+        tombol.rejected.connect(self.reject)
+        tata.addSpacing(6)
+        tata.addWidget(tombol)
+        for c in self.cek.values():
+            c.toggled.connect(self._cek_bisa)
+        self.di_lain.toggled.connect(self._cek_bisa)
+        self._cek_bisa()
+
+    def _tampilkan_lain(self):
+        if self.tujuan_lain:
+            self.label_lain.setText(os.path.join(self.tujuan_lain, self._nama_sesi))
+        else:
+            self.label_lain.setText("belum dipilih")
+
+    def _pilih_lain(self):
+        path = QFileDialog.getExistingDirectory(self, "Pilih folder tujuan", self.tujuan_lain or os.path.expanduser("~"))
+        if path:
+            self.tujuan_lain = os.path.normpath(path)
+            self._tampilkan_lain()
+            self.di_lain.setChecked(True)
+            self._cek_bisa()
+
+    def _cek_bisa(self):
+        ada_status = any(c.isChecked() for c in self.cek.values())
+        self.ok.setEnabled(ada_status and (self.di_sesi.isChecked() or bool(self.tujuan_lain)))
+
+    def pilihan(self):
+        """-> (status_terpilih, pindah, tujuan atau None untuk di dalam folder sesi). Disimpan untuk lain kali."""
+        status = [s for s, c in self.cek.items() if c.isChecked()]
+        self.pengaturan.setValue("pisah_status", ",".join(status))
+        self.pengaturan.setValue("pisah_pindah", self.pindah.isChecked())
+        self.pengaturan.setValue("pisah_tujuan_lain", self.tujuan_lain)
+        self.pengaturan.setValue("pisah_di_lain", self.di_lain.isChecked())
+        # Folder lain: tetap dikelompokkan per sesi agar beberapa sesi tidak tercampur.
+        tujuan = os.path.join(self.tujuan_lain, self._nama_sesi) if self.di_lain.isChecked() else None
+        return status, self.pindah.isChecked(), tujuan
 
 
 # ---------------------------------------------------------------------------
