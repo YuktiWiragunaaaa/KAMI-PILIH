@@ -8,6 +8,7 @@ import os
 import re
 import sys
 import threading
+import time
 
 from PySide6.QtCore import (
     QEasingCurve,
@@ -103,10 +104,10 @@ ARANG = "#1F1E1C"     # warna lengkung logo
 KORAL = "#B8392A"     # merah pensil grease
 KORAL_MUDA = "#F6E1DC"
 AMBER = "#C98A1E"
-SERIF = '"Sitka Heading", "Sitka Subheading", Georgia, serif'
+SERIF = 'Tahoma, "Segoe UI", sans-serif'  # satu font untuk semua: judul pun Tahoma
 
 STYLESHEET = f"""
-* {{ font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif; color: {INK}; }}
+* {{ font-family: Tahoma, "Segoe UI", sans-serif; color: {INK}; }}
 QLabel {{ background: transparent; }}
 QLabel#Title {{ font-family: {SERIF}; font-size: 28px; font-weight: 600; }}
 QLabel#Subtitle {{ color: {MUTED}; font-size: 13px; }}
@@ -182,7 +183,7 @@ QPushButton#Hapus {{ background: transparent; color: {FAINT}; padding: 0; font-s
 QPushButton#Hapus:hover {{ color: {KORAL}; background: {KORAL_MUDA}; }}
 
 QPushButton#Primary {{
-    color: {KREM}; font-family: "Segoe UI Variable Display", "Segoe UI"; font-size: 15px;
+    color: {KREM}; font-family: Tahoma, "Segoe UI"; font-size: 15px;
     padding: 0 30px; border-radius: 8px; background: {INK};
 }}
 QPushButton#Primary:hover {{ background: #34322E; }}
@@ -342,6 +343,94 @@ class GeserTenang(QSlider):
 
     def wheelEvent(self, e):
         teruskan_roda(self, e)
+
+
+CONTOH_CATATAN = (
+    "ex. buang foto yang matanya tertutup",
+    "ex. cegah duplikasi foto yang mirip",
+    "ex. komposisi yang paling utama",
+    "ex. utamakan ekspresi candid, bukan pose kaku",
+    "ex. pose menunduk itu disengaja, bukan terpejam",
+)
+
+
+class ContohBerganti(QObject):
+    """Placeholder kolom teks yang berganti contoh dengan transisi halus: contoh lama memudar,
+    lalu yang baru masuk dengan efek acak (pudar, ketik, atau kedip lembut). Semua bertumpu
+    pada waktu + kurva easing, bukan lompatan bingkai. Diam saat kolom berisi teks."""
+
+    EFEK = ("pudar",)  # cukup pudar: tenang, tidak mengganggu mata
+    KELUAR = 0.45  # detik, contoh lama memudar
+
+    def __init__(self, kolom, contoh=CONTOH_CATATAN, jeda=3600):
+        super().__init__(kolom)
+        self.kolom = kolom
+        self.contoh = list(contoh)
+        self._urut = []
+        self._lama = ""
+        self._teks = ""
+        self._efek = "pudar"
+        self._mulai = 0.0
+        self._ganti = QTimer(self)
+        self._ganti.setInterval(jeda)
+        self._ganti.timeout.connect(self._berikut)
+        self._bingkai = QTimer(self)
+        self._bingkai.setInterval(16)
+        self._bingkai.timeout.connect(self._jalan)
+        self._berikut(langsung=True)
+        self._ganti.start()
+
+    def _berikut(self, langsung=False):
+        if self.kolom.toPlainText() or not self.kolom.isVisible() and not langsung:
+            return  # placeholder tidak terlihat: tidak perlu bekerja
+        if not self._urut:
+            self._urut = random.sample(self.contoh, len(self.contoh))
+            if self._urut[0] == self._teks and len(self._urut) > 1:
+                self._urut.append(self._urut.pop(0))
+        self._lama, self._teks = self._teks, self._urut.pop(0)
+        self._efek = random.choice(self.EFEK)
+        self._mulai = time.monotonic() - (self.KELUAR if langsung or not self._lama else 0)
+        self._bingkai.start()
+
+    def _warna(self, alfa):
+        palet = self.kolom.palette()
+        warna = QColor(FAINT)
+        warna.setAlphaF(max(0.0, min(1.0, alfa)))
+        palet.setColor(palet.ColorRole.PlaceholderText, warna)
+        self.kolom.setPalette(palet)
+
+    @staticmethod
+    def _halus(x):
+        x = max(0.0, min(1.0, x))
+        return 1 - (1 - x) ** 3  # ease-out cubic
+
+    def _jalan(self):
+        dt = time.monotonic() - self._mulai
+        if dt < self.KELUAR:  # contoh lama memudar
+            self.kolom.setPlaceholderText(self._lama)
+            self._warna(1 - self._halus(dt / self.KELUAR))
+            return
+        t, x = self._teks, dt - self.KELUAR
+        if self._efek == "pudar":
+            self.kolom.setPlaceholderText(t)
+            self._warna(self._halus(x / 0.7))
+            selesai = x >= 0.7
+        elif self._efek == "ketik":
+            durasi = max(0.6, len(t) * 0.035)
+            self.kolom.setPlaceholderText(t[: max(1, round(len(t) * self._halus(x / durasi)))])
+            self._warna(self._halus(x / 0.25))
+            selesai = x >= durasi
+        else:  # kedip lembut: muncul, meredup sekali, lalu terang
+            self.kolom.setPlaceholderText(t)
+            durasi = 0.9
+            muncul = self._halus(x / 0.35)
+            redup = 0.55 * math.sin(math.pi * min(1.0, max(0.0, (x - 0.35) / 0.4)))
+            self._warna(muncul - redup)
+            selesai = x >= durasi
+        if selesai:
+            self._bingkai.stop()
+            self.kolom.setPlaceholderText(t)
+            self._warna(1.0)
 
 
 class Tombol(QPushButton):
@@ -769,7 +858,7 @@ class BarisBobot(QWidget):
         tata.setSpacing(10)
         if bisa_diedit:
             self.nama = QLineEdit(nama)
-            self.nama.setPlaceholderText("mis. warna")
+            self.nama.setPlaceholderText("ex. warna")
             self.nama.setMaxLength(30)
             self.nama.setFixedWidth(130)
             self.nama.textChanged.connect(lambda _t: self.berubah.emit())
@@ -985,10 +1074,17 @@ class JendelaSortir(QMainWindow):
         self._anim_progress.setDuration(450)
         self._anim_progress.setEasingCurve(QEasingCurve.Type.OutCubic)
         stat.addWidget(self.progress)
+        # Hasil: angka per status, lalu langkah berikutnya di baris sendiri (tidak berdesakan).
         self.baris_hasil = QWidget()
-        tata_hasil = QHBoxLayout(self.baris_hasil)
-        tata_hasil.setContentsMargins(0, 2, 0, 0)
+        susun_hasil = QVBoxLayout(self.baris_hasil)
+        susun_hasil.setContentsMargins(0, 2, 0, 0)
+        susun_hasil.setSpacing(12)
+        tata_hasil = QHBoxLayout()
         tata_hasil.setSpacing(8)
+        susun_hasil.addLayout(tata_hasil)
+        tata_lanjut = QHBoxLayout()
+        tata_lanjut.setSpacing(10)
+        susun_hasil.addLayout(tata_lanjut)
         self.chip_hasil = {}
         for nama, latar_, tinta in (("Excellent", KORAL_MUDA, KORAL), ("Good", OKER_MUDA, OKER),
                                     ("Bad", PASIR, MUTED)):
@@ -997,10 +1093,16 @@ class JendelaSortir(QMainWindow):
             self.chip_hasil[nama] = chip
             tata_hasil.addWidget(chip)
         tata_hasil.addStretch(1)
-        self.tombol_pisah = Tombol("Pisahkan ke folder…", "Tautan")
-        self.tombol_pisah.setToolTip("Salin atau pindahkan foto ke folder Excellent / Good / Bad, tanpa editor")
+        self.tombol_tinjau = Tombol("Pilah manual", "Ghost")
+        self.tombol_tinjau.setToolTip("Lihat foto satu per satu, tekan 1 / 2 / 3 untuk memasukkannya ke folder.\n"
+                                      "Setiap pilihanmu jadi bahan belajar AI.")
+        self.tombol_tinjau.clicked.connect(self._buka_tinjau)
+        self.tombol_pisah = Tombol("Pisahkan semua ke folder…", "Ghost")
+        self.tombol_pisah.setToolTip("Salin atau pindahkan semua foto sesuai hasil, tanpa melihat satu per satu")
         self.tombol_pisah.clicked.connect(self._pisahkan_ke_folder)
-        tata_hasil.addWidget(self.tombol_pisah)
+        for b in (self.tombol_tinjau, self.tombol_pisah):
+            b.setFixedHeight(38)
+            tata_lanjut.addWidget(b, 1)
         self.baris_hasil.hide()
         stat.addWidget(self.baris_hasil)
         self.label_data = label("", "Help", wrap=True)
@@ -1016,7 +1118,7 @@ class JendelaSortir(QMainWindow):
         tata = QVBoxLayout(self.konten_pengaturan)
         tata.setContentsMargins(8, 0, 8, 12)
         tata.setSpacing(16)
-        kembali = Tombol("←  Kembali", "Tautan")
+        kembali = Tombol("Kembali", "Tautan")
         kembali.setStyleSheet("padding: 8px 14px;")  # area klik cukup besar, sejajar isi kartu
         kembali.clicked.connect(lambda: self.tombol_pengaturan.setChecked(False))
         tata.addWidget(kembali, 0, Qt.AlignmentFlag.AlignLeft)
@@ -1073,7 +1175,7 @@ class JendelaSortir(QMainWindow):
         k, isi = kartu(jarak=10)
         isi.addWidget(label("Catatan untuk AI", "Section"))
         self.entry_catatan = QPlainTextEdit(self.konfig.catatan)
-        self.entry_catatan.setPlaceholderText("Contoh: utamakan foto candid, abaikan foto dekorasi.")
+        self.contoh_catatan = ContohBerganti(self.entry_catatan)
         self.entry_catatan.setFixedHeight(84)
         self.entry_catatan.textChanged.connect(self._konfig_diubah)
         isi.addWidget(self.entry_catatan)
@@ -1422,7 +1524,7 @@ class JendelaSortir(QMainWindow):
             tombol.append(chip)
         if len(self.konfig.kustom) < MAKS_JENIS_KUSTOM:
             tambah = Tombol("+  Jenis baru", "Chip")
-            tambah.setToolTip("Buat jenis sesi sendiri, mis. Wisuda atau Maternity")
+            tambah.setToolTip("Buat jenis sesi sendiri, ex. Wisuda atau Maternity")
             tambah.clicked.connect(self._tambah_jenis)
             tombol.append(tambah)
         for i in range(0, len(tombol), 3):  # 3 per baris agar tidak melebar di jendela sempit
@@ -1800,16 +1902,8 @@ class JendelaSortir(QMainWindow):
         self.baris_hasil.hide()
         self.tombol_editor.hide()
         self._gaya_tombol_mulai(sekunder=False)
-        # Folder yang pernah disortir: tampilkan hasil terakhir, agar bisa langsung dipisahkan.
-        from . import pisah
-        hitung = {}
-        for st in pisah.status_folder(self.folder).values():
-            hitung[st] = hitung.get(st, 0) + 1
-        if hitung:
-            self.chip_hasil["Excellent"].setText(f"★  {hitung.get('Excellent', 0)} Excellent")
-            self.chip_hasil["Good"].setText(f"{hitung.get('Good', 0)} Good")
-            self.chip_hasil["Bad"].setText(f"{hitung.get('Bad', 0)} Bad")
-            self.baris_hasil.show()
+        # Folder yang pernah disortir: tampilkan hasil terakhir, agar bisa langsung ditinjau/dipisahkan.
+        if self._tampilkan_hasil_tersimpan():
             self.label_status.setText("Hasil sortir terakhir folder ini.")
 
     def _gaya_tombol_mulai(self, sekunder):
@@ -1867,6 +1961,30 @@ class JendelaSortir(QMainWindow):
         self.tombol_batal.setEnabled(sedang_proses)
         self.latar.hidup(sedang_proses)
 
+    def _catatan_siap(self):
+        """Arahkan pengguna menulis catatan untuk AI sebelum sortir pertama tiap jenis sesi:
+        selera tiap fotografer berbeda, dan catatan inilah yang paling didengar AI."""
+        if self.konfig.catatan.strip():
+            return True
+        kunci = f"catatan_diarahkan/{self.konfig.preset}"
+        if self.pengaturan.value(kunci, False, bool):
+            return True
+        kotak = QMessageBox(self)
+        kotak.setWindowTitle("Catatan untuk AI")
+        kotak.setText(f"Jenis sesi \"{self.konfig.nama_tampil(self.konfig.preset)}\" belum punya catatan untuk AI.")
+        kotak.setInformativeText("Tulis apa yang penting bagimu agar AI memilih sesuai seleramu, misalnya:\n\n"
+                                 + "\n".join(CONTOH_CATATAN))
+        isi = kotak.addButton("Tulis catatan", QMessageBox.ButtonRole.AcceptRole)
+        kotak.addButton("Lanjut tanpa catatan", QMessageBox.ButtonRole.RejectRole)
+        kotak.exec()
+        self.pengaturan.setValue(kunci, True)  # cukup diarahkan sekali per jenis sesi
+        if kotak.clickedButton() is isi:
+            self.tombol_pengaturan.setChecked(True)
+            self.gulir_pengaturan.ensureWidgetVisible(self.entry_catatan)
+            self.entry_catatan.setFocus()
+            return False
+        return True
+
     def _mulai(self, hanya_belajar=False):
         api_key = self.entry_api.text().strip()
         target_teks = self.entry_target.text().strip()
@@ -1890,6 +2008,8 @@ class JendelaSortir(QMainWindow):
         if target > jumlah_foto:
             QMessageBox.information(self, "Kebanyakan", f"Folder ini hanya berisi {jumlah_foto} foto JPEG/RAW.")
             self.entry_target.setFocus()
+            return
+        if not hanya_belajar and not self._catatan_siap():
             return
 
         self._simpan_tertunda.stop()
@@ -1921,7 +2041,7 @@ class JendelaSortir(QMainWindow):
         cocok = re.search(r"Excellent: (\d+) \| Good: (\d+) \| Bad: (\d+)", teks) if sukses else None
         if cocok:
             ex, good, bad = cocok.groups()
-            self.chip_hasil["Excellent"].setText(f"★  {ex} Excellent")
+            self.chip_hasil["Excellent"].setText(f"{ex} Excellent")
             self.chip_hasil["Good"].setText(f"{good} Good")
             self.chip_hasil["Bad"].setText(f"{bad} Bad")
             self._munculkan_hasil()
@@ -1974,6 +2094,50 @@ class JendelaSortir(QMainWindow):
         if self.tombol_editor.isVisible() and self.tombol_editor.isEnabled():
             self.riak_editor.mulai()
 
+    def _tampilkan_hasil_tersimpan(self):
+        """Isi angka Excellent/Good/Bad dari cache folder (termasuk hasil Tinjau). -> ada hasil?"""
+        from . import pisah
+        hitung = {}
+        for st in pisah.status_folder(self.folder).values() if self.folder else ():
+            hitung[st] = hitung.get(st, 0) + 1
+        if not hitung:
+            return False
+        self.chip_hasil["Excellent"].setText(f"{hitung.get('Excellent', 0)} Excellent")
+        self.chip_hasil["Good"].setText(f"{hitung.get('Good', 0)} Good")
+        self.chip_hasil["Bad"].setText(f"{hitung.get('Bad', 0)} Bad")
+        self.baris_hasil.show()
+        return True
+
+    # ---- tinjau manual -------------------------------------------------------
+    def _buka_tinjau(self):
+        from . import pisah
+        from .tinjau import JendelaTinjau
+        if not self.folder or not pisah.status_folder(self.folder):
+            QMessageBox.information(self, "Belum ada hasil", "Sortir folder ini dulu.")
+            return
+        lama = getattr(self, "jendela_tinjau", None)
+        if lama is not None and lama.isVisible():
+            lama.raise_()
+            lama.activateWindow()
+            return
+        self.jendela_tinjau = JendelaTinjau(self.folder, self.konfig, self.pengaturan)
+        self.jendela_tinjau.setWindowIcon(self.windowIcon())
+        self.jendela_tinjau.selesai.connect(self._tinjau_selesai)
+        # Jendela melayang seperti jendela utama (bukan layar penuh): ±85% layar, di tengah.
+        layar = self.screen().availableGeometry()
+        lebar, tinggi = int(layar.width() * 0.85), int(layar.height() * 0.88)
+        self.jendela_tinjau.setGeometry(layar.x() + (layar.width() - lebar) // 2,
+                                        layar.y() + (layar.height() - tinggi) // 2, lebar, tinggi)
+        self.jendela_tinjau.show()
+
+    def _tinjau_selesai(self, tercatat, diubah):
+        self._tampilkan_hasil_tersimpan()
+        if tercatat:
+            self.label_status.setText(f"Tinjauan tersimpan: {tercatat} foto, {diubah} kamu ubah. "
+                                      "Semuanya jadi bahan belajar AI.")
+        self.raise_()
+        self.activateWindow()
+
     # ---- pisahkan ke folder ---------------------------------------------------
     def _pisahkan_ke_folder(self):
         from . import pisah
@@ -1983,14 +2147,14 @@ class JendelaSortir(QMainWindow):
         dialog = DialogPisah(self, self.folder, self.pengaturan)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
-        status, pindah, tujuan = dialog.pilihan()
+        status, pindah, tujuan, sidecar = dialog.pilihan()
         self.tombol_pisah.setEnabled(False)
         self._tujuan_pisah = tujuan or os.path.join(self.folder, pisah.NAMA_FOLDER_HASIL)
         folder = self.folder
 
         def kerja():
             try:
-                hasil = pisah.jalankan(folder, status, pindah=pindah, tujuan=tujuan,
+                hasil = pisah.jalankan(folder, status, pindah=pindah, tujuan=tujuan, sertakan_sidecar=sidecar,
                                        progres=self.sinyal.pisah_progres.emit)
                 self.sinyal.pisah_selesai.emit(hasil, "")
             except Exception as error:
@@ -2000,7 +2164,7 @@ class JendelaSortir(QMainWindow):
 
     def _pisah_selesai(self, hasil, galat):
         self.tombol_pisah.setEnabled(True)
-        self.tombol_pisah.setText("Pisahkan ke folder…")
+        self.tombol_pisah.setText("Pisahkan semua ke folder…")
         if galat:
             QMessageBox.warning(self, "Gagal memisahkan", galat)
             return
@@ -2382,6 +2546,9 @@ class DialogPisah(QDialog):
         (self.pindah if pengaturan.value("pisah_pindah", False, bool) else self.salin).setChecked(True)
         tata.addWidget(self.salin)
         tata.addWidget(self.pindah)
+        self.sidecar = QCheckBox("Sertakan file .xmp (hanya perlu bila nanti dibuka di Lightroom / Capture One)")
+        self.sidecar.setChecked(pengaturan.value("pisah_sidecar", False, bool))
+        tata.addWidget(self.sidecar)
         self.peringatan = label("Foto yang dipindah hilang dari katalog Lightroom / Capture One yang sudah "
                                 "mengimpor folder ini, dan tidak bisa dipelajari lewat Pelajari koreksi.",
                                 "Help", wrap=True)
@@ -2390,7 +2557,7 @@ class DialogPisah(QDialog):
         self.peringatan.setVisible(self.pindah.isChecked())
 
         tata.addWidget(label("Ke mana", "Section"))
-        self.di_sesi = QRadioButton(f"Di dalam folder sesi  (…\\{os.path.basename(folder)}\\{pisah.NAMA_FOLDER_HASIL})")
+        self.di_sesi = QRadioButton(f"Di dalam folder sesi  (…\\{os.path.basename(folder)}\\Excellent, Good, …)")
         self.di_lain = QRadioButton("Folder lain:")
         grup2 = QButtonGroup(self)
         grup2.addButton(self.di_sesi)
@@ -2446,11 +2613,12 @@ class DialogPisah(QDialog):
         status = [s for s, c in self.cek.items() if c.isChecked()]
         self.pengaturan.setValue("pisah_status", ",".join(status))
         self.pengaturan.setValue("pisah_pindah", self.pindah.isChecked())
+        self.pengaturan.setValue("pisah_sidecar", self.sidecar.isChecked())
         self.pengaturan.setValue("pisah_tujuan_lain", self.tujuan_lain)
         self.pengaturan.setValue("pisah_di_lain", self.di_lain.isChecked())
         # Folder lain: tetap dikelompokkan per sesi agar beberapa sesi tidak tercampur.
         tujuan = os.path.join(self.tujuan_lain, self._nama_sesi) if self.di_lain.isChecked() else None
-        return status, self.pindah.isChecked(), tujuan
+        return status, self.pindah.isChecked(), tujuan, self.sidecar.isChecked()
 
 
 # ---------------------------------------------------------------------------
@@ -2640,7 +2808,7 @@ def main():
     palet.setColor(palet.ColorRole.PlaceholderText, QColor(FAINT))
     app.setPalette(palet)
     app.setStyleSheet(stylesheet())
-    app.setFont(QFont("Segoe UI", 10))
+    app.setFont(QFont("Tahoma", 10))
     jendela = JendelaSortir()
     jendela.show()
     sys.exit(app.exec())

@@ -641,10 +641,14 @@ class PenyortirFoto:
         gagal_tulis = []
         cache.prediksi = {}
         for path, s in status.items():
+            prediksi = s
+            s = cache.tinjau.get(kunci_path[path].kunci, s)  # keputusanmu di layar Tinjau tetap berlaku
             try:
                 metadata_xmp.tulis_status(path, s, konfig=konfig)
                 jumlah[s] += 1
-                cache.prediksi[kunci_path[path].kunci] = {"file": os.path.basename(path), "status": s}
+                info = kunci_path[path]
+                cache.prediksi[info.kunci] = {"file": os.path.basename(path), "status": prediksi,
+                                              "grup": info.grup, "skor": (cache.data.get(info.kunci) or {}).get("skor")}
             except Exception as error:
                 gagal_tulis.append(f"{os.path.basename(path)}: {error}")
         cache.tulis()

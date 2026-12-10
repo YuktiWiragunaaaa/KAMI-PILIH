@@ -24,6 +24,8 @@ class CacheHasil:
         self.prediksi = {}
         self.hasil_semua = {}
         self.visual = {}
+        self.tinjau = {}  # {kunci: status} keputusan dari layar Tinjau; mengalahkan prediksi
+        self.lokasi = {}  # {kunci: folder} tempat salinan/foto yang dipindah dari layar Tinjau
         try:
             with open(self.path, "r", encoding="utf-8") as f:
                 isi = json.load(f)
@@ -33,6 +35,8 @@ class CacheHasil:
         self.prediksi = isi.get("prediksi", {})
         self.fitur = isi.get("fitur", {})
         self.visual = isi.get("visual", {})  # tidak bergantung model/prompt Gemini
+        self.tinjau = isi.get("tinjau", {})
+        self.lokasi = isi.get("lokasi", {})
         # Nilai Gemini dari versi model/prompt mana pun: tetap berguna sebagai data latihan selera.
         self.hasil_semua = isi.get("hasil", {})
         if isi.get("tanda") == tanda:
@@ -54,5 +58,6 @@ class CacheHasil:
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"tanda": self.tanda, "hasil": self.data, "fitur": self.fitur,
-                       "final": self.final, "prediksi": self.prediksi, "visual": self.visual}, f)
+                       "final": self.final, "prediksi": self.prediksi, "visual": self.visual,
+                       "tinjau": self.tinjau, "lokasi": self.lokasi}, f)
         os.replace(tmp, self.path)

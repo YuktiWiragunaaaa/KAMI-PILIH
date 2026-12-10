@@ -607,12 +607,34 @@ def test_pisah_salin_pindah(tmp_path):
                 "2": {"file": "b.jpg", "status": "Good"},
                 "3": {"file": "c.jpg", "status": "Bad"}}
     (tmp_path / FILE_CACHE).write_text(json.dumps({"prediksi": prediksi}), encoding="utf-8")
-    hasil = pisah.jalankan(str(tmp_path), ["Excellent", "Good"])
-    dasar = tmp_path / "Singularity"
-    assert sorted(p.name for p in (dasar / "1 Excellent").iterdir()) == ["a.CR3", "a.jpg", "a.xmp"]
-    assert hasil["Excellent"] == 3 and hasil["Good"] == 1 and not (dasar / "3 Bad").exists()
+    hasil = pisah.jalankan(str(tmp_path), ["Excellent", "Good"], sertakan_sidecar=True)
+    dasar = tmp_path
+    assert sorted(p.name for p in (dasar / "Excellent").iterdir()) == ["a.CR3", "a.jpg", "a.xmp"]
+    assert hasil["Excellent"] == 3 and hasil["Good"] == 1 and not (dasar / "Bad").exists()
     assert (tmp_path / "a.jpg").exists()  # salin: asli utuh
-    assert pisah.jalankan(str(tmp_path), ["Excellent", "Good"])["dilewati"] == 4
+    assert pisah.jalankan(str(tmp_path), ["Excellent", "Good"], sertakan_sidecar=True)["dilewati"] == 4
+    assert [s for s, _ in pisah.rencana(str(tmp_path), ["Excellent"]) if s.endswith(".xmp")] == []
     lain = tmp_path / "lain"
     hasil = pisah.jalankan(str(tmp_path), ["Bad"], pindah=True, tujuan=str(lain))
-    assert hasil["Bad"] == 1 and (lain / "3 Bad" / "c.jpg").exists() and not (tmp_path / "c.jpg").exists()
+    assert hasil["Bad"] == 1 and (lain / "Bad" / "c.jpg").exists() and not (tmp_path / "c.jpg").exists()
+
+
+def test_tinjau_mengalahkan_prediksi_dan_jadi_data_belajar(tmp_path, monkeypatch):
+    import json
+    from sortir_ai import belajar, pisah
+    from sortir_ai.cache import FILE_CACHE, CacheHasil
+    monkeypatch.setattr(belajar, "FOLDER_DATA", str(tmp_path / "data"))
+    monkeypatch.setattr(belajar, "FILE_DATA", str(tmp_path / "data" / "data.json"))
+    for n in ["a.jpg", "b.jpg", "c.jpg"]:
+        (tmp_path / n).write_bytes(b"x")
+    prediksi = {"ka": {"file": "a.jpg", "status": "Good", "grup": 0},
+                "kb": {"file": "b.jpg", "status": "Bad", "grup": 0},
+                "kc": {"file": "c.jpg", "status": "Bad", "grup": 1}}
+    (tmp_path / FILE_CACHE).write_text(json.dumps({"prediksi": prediksi,
+                                                   "tinjau": {"ka": "Bad", "kb": "Excellent", "kc": "Bad"}}),
+                                       encoding="utf-8")
+    assert pisah.status_folder(str(tmp_path)) == {"a.jpg": "Bad", "b.jpg": "Excellent", "c.jpg": "Bad"}
+    assert belajar.catat_tinjauan(str(tmp_path), CacheHasil(str(tmp_path), tanda="")) == (3, 2)
+    data = json.load(open(tmp_path / "data" / "data.json", encoding="utf-8"))
+    assert sorted(v["akhir"] for v in data.values()) == ["Bad", "Bad", "Excellent"]
+    assert all(v["sumber"] == "tinjau" for v in data.values())

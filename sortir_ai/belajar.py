@@ -86,6 +86,8 @@ def kumpulkan_koreksi(folder, cache=None, konfig=None, tanpa_rating=None):
     cache = cache or CacheHasil(folder, tanda="")
     if not cache.prediksi:
         return 0, 0
+    if cache.tinjau:
+        catat_tinjauan(folder, cache)  # keputusan Tinjau lebih pasti daripada rating file
     status_semua = {kunci: baca_status_file(os.path.join(folder, pred["file"]), konfig)
                     for kunci, pred in cache.prediksi.items()}
     if not any(status_semua.values()):
@@ -93,6 +95,8 @@ def kumpulkan_koreksi(folder, cache=None, konfig=None, tanpa_rating=None):
     data = _muat()
     tercatat = diubah = 0
     for kunci, pred in cache.prediksi.items():
+        if kunci in cache.tinjau:
+            continue
         status_file = status_semua[kunci] or ([tanpa_rating] if tanpa_rating else [])
         if not status_file:
             continue
@@ -108,6 +112,36 @@ def kumpulkan_koreksi(folder, cache=None, konfig=None, tanpa_rating=None):
             "akhir": akhir,
             "waktu": int(time.time()),
         }
+        tercatat += 1
+        diubah += akhir != pred["status"]
+    if tercatat:
+        _simpan(data)
+    return tercatat, diubah
+
+
+def _baris(folder, cache, kunci, prediksi, akhir, sumber):
+    return f"{os.path.normcase(os.path.abspath(folder))}|{kunci}", {
+        "fitur": cache.fitur.get(kunci, {}),
+        "ai": cache.data.get(kunci) or cache.hasil_semua.get(kunci),
+        "visual": cache.visual.get(kunci),
+        "prediksi": prediksi,
+        "akhir": akhir,
+        "sumber": sumber,
+        "waktu": int(time.time()),
+    }
+
+
+def catat_tinjauan(folder, cache):
+    """Setiap foto yang kamu lihat di layar Tinjau = satu keputusan pasti (diubah atau disetujui).
+    -> (jumlah_tercatat, jumlah_yang_kamu_ubah)"""
+    data = _muat()
+    tercatat = diubah = 0
+    for kunci, akhir in cache.tinjau.items():
+        pred = cache.prediksi.get(kunci)
+        if not pred:
+            continue
+        k, v = _baris(folder, cache, kunci, pred["status"], akhir, "tinjau")
+        data[k] = v
         tercatat += 1
         diubah += akhir != pred["status"]
     if tercatat:
